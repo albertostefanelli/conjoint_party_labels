@@ -14,6 +14,16 @@ format:
     number-sections: false
 ---
 
+## Why Decompose the Omission Effect
+
+Our decomposition answers an old question about party labels: when the label is hidden, do voters judge candidates on their own merits, or do they rebuild the party from whatever else they see? Each part of the omission effect---the change in the effect of an attribute when the label is hidden, which we define in the next section---gives a different answer.
+
+If the omission effect is the indirect effect, voters read the positions of a candidate as clues about the party and vote on the party that they infer. Hiding the label then hides the party but not partisanship, and the policy voting that we observe without labels is partly party voting.
+
+If it is the reference interaction, voters imagine the parties from the rest of the profile and judge valence as they would between candidates of different parties. Partisanship again works without the label, but what it does depends on which of the two forms of the reference interaction is at work. Under imagined compensation, partisans still hold candidates to the same standards of honesty, competence and policy, and these standards decide elections whenever the parties are close enough. Accountability then depends on the candidate on offer, and a credible alternative can restore it. Under imagined dominance, partisanship switches these standards off, and no candidate from another party will bring them back.
+
+If, finally, the omission effect is reweighting, the label itself crowds out other information. Without it, voters hold candidates more closely to standards of honesty, competence and policy, and hiding the label makes elections more about the candidate on offer. Because the parts may differ in sign and offset one another, the omission effect alone cannot tell these answers apart, which is why we estimate each part separately.
+
 ## The Omission Effect and Its Three Parts
 
 Consider a voter who chooses between two candidates, each described by a set of policy positions and by a valence characteristic. Following Stokes (1963, 373), we define valence as a characteristic of a candidate that all voters value in the same direction, as opposed to a policy position, on which voters differ. Denote by $\tau$ the effect of an attribute on her choice, that is, the change in the probability that a candidate is chosen that is due to that attribute. We define the omission effect as the difference between the effect of the attribute in contests without party labels and its effect in same-party contests:
