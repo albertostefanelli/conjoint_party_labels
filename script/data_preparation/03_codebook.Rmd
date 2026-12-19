@@ -1,0 +1,464 @@
+---
+title: "Green Costs, Germany and UK (2026): Codebook, Respondent and Choice Datasets"
+author: "Alberto Stefanelli / Théodore Tallent"
+date: "Last Updated: `r format(Sys.time(), '%d %B, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+---
+
+```{=html}
+<style>
+table { border-collapse: collapse; }
+table th, table td { border: 1px solid #999 !important; }
+</style>
+```
+
+## Overview
+
+-   `respondents.rds`: one row per completed interview. 4,729 interviews, 3,463 persons, 149 variables.
+-   `choices.rds`: one row per task of a completed interview, with both candidates on the row. 113,496 tasks (24 per interview), 91 variables. `respondent_id` + `chronological_task` identify a row.
+-   `merged.rds`: the choice dataset with the respondent variables attached to each task row. 113,496 rows, 234 variables.
+-   Interviews:
+    -   `wave1`: 2,204 interviews (Germany 1,161, UK 1,043), 1,936 in the main sample
+    -   `fresh`: 1,259 interviews (Germany 559, UK 700), 1,251 in the main sample
+    -   `recontact`: 1,266 interviews (Germany 702, UK 564), 1,266 in the main sample
+-   Main sample: `eligible_quality8`, on all three datasets.
+-   Prefixes:
+    -   `cc_`: conjoint variables. `cc_c{1,2}_` refers to Candidate 1 and Candidate 2
+    -   `pol_`: respondent-level policy battery
+-   Notation: `{1,2}` and other braces expand to the listed alternatives; `{issue}` expands to `taxes`, `infrastructure`, `defense`, `immigration`, `transgender` and `abortion`.
+
+------------------------------------------------------------------------
+
+## 1. IDs and Study Metadata
+
+### 1.1 Identifiers and sample membership
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `respondent_id` | character | `wave1:<record>`; `wave2:<sample>:<record>` | Unique key of a completed interview. Repeated on all 24 choice rows of the interview. |
+| `person_id` | character | `baseline:<record>`; `fresh:<record>` | Person key linking original and recontact interviews. Use for person-clustered inference. |
+| `wave` | integer | 1; 2 | Survey wave, distinct from the two experimental sets within an interview. |
+| `cohort` | character | wave1; fresh; recontact | Original Wave 1, newly recruited Wave 2, or returning Wave 2 sample. |
+| `country` | character | DE; UK | Germany or United Kingdom. |
+| `region_design` | character | DE; ENG_NI; SCO_WAL | Region of the experimental design |
+| `version_design` | numeric | Design version id | Id of the design version that gave the interview its 24 tasks. |
+
+Use `person_id` to cluster repeated-choice and pooled analyses. Each person has at most one completed interview per wave.
+
+### 1.2 Respondent characteristics
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `age_raw` | numeric | Years |  |
+| `age_quotas` | factor | 18 - 29 years; 30 - 39 years; 40 - 49 years; 50 - 59 years; 60 - 69 years; 70 - 75 years | Quota age band that the survey weights rake on (Section 8.1) |
+| `gender_raw` | factor | Male; Female; Other; Prefer not to answer |  |
+| `gender_quotas` | factor | Male; Female; NA | NA for Other and Prefer not to answe |
+| `education_{de,uk}_raw` | numeric | DE: 1–14; UK: 1–13; NA in the other country |  |
+| `education_isced` | factor | Low; Medium; High | ISCED-aligned approximation |
+| `education_quotas` | factor | LOW; MEDIUM; HIGH | Vendor education groups that the survey weights rake on (Section 8.1) |
+| `income_raw` | numeric | 0–13; NA | Net monthly personal-income band in local currency (euros in Germany, pounds in the UK) |
+| `income_ppp_usd` | numeric | PPP-adjusted US dollars; NA | Monthly net personal income divided by the World Bank 2025 PPP factor for household consumption (Germany 0.718883 euros, UK 0.701529 pounds per international dollar). The open top band is valued at 12,500. |
+| `region_quotas` | factor | 16 German states; 12 UK regions | Region that the survey weights rake on (Section 8.1): the German state (NUTS 1) or the UK region. |
+| `settlement_uk` | factor | rural; small_city; average_city; big_city; NA in Germany | "Which of the following describes where you currently live?" Not comparable with `settlement_de`. |
+| `settlement_de` | factor | under_5k; 5k_20k; 20k_100k; 100k_500k; over_500k; NA in the UK | Population of the municipality of residence. |
+
+Notes:
+
+-   Recontact respondents were not asked the respondent-level questions again. All the variables of this section and of Sections 5, 6 and the attention checks carry their wave 1 answers, age included.
+-   Their experiment uses the revised wave 2 wording of the C+ statements, while their `cost_*` answers were given to the wave 1 wording (Appendix A3).
+-   `education_isced` is an approximation. UK code 4 mixes NVQ levels 3 and 4, UK code 9 says only "Apprenticeship", and the German options omit Meister/Techniker.
+-   Settlement has one variable per country because the two measures share no scale. The closest pairing for a cross-country rural indicator is `settlement_uk == "rural"` with `settlement_de == "under_5k"`.
+
+------------------------------------------------------------------------
+
+## 2. Conjoint Design and Outcomes
+
+### 2.1 Task structure and presentation order
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `true_set` | numeric | 1; 2 | Experimental set, independent of presentation order. |
+| `pair_id` | character | Interview + original scenario | Links the two appearances within one interview; not a cross-wave task link. |
+| `transition` | character | activation; removal; transfer; treated_stay; treated_twice_ambiguous | Climate-treatment transition between the pair's two appearances, repeated on both rows. |
+| `chronological_task` | numeric | 1–24 | Overall presentation position: 1–12 is the first displayed block, 13–24 the second. With `respondent_id` it identifies a row of the choice master. |
+| `cc_c1_screen_side` | factor | left; right | Physical screen side of analytical Candidate 1; Candidate 2 is on the other side. Use for position effects. |
+
+-   Each interview has 24 tasks: 12 scenarios appearing in two sets. Set 2 repeats the party, the policies and the valence statement of set 1; only the climate statement changes.
+-   Wave 1 always shows set 1 first. Wave 2 shows set 2 first for half of the respondents.
+-   Candidate 1 is the candidate with the costly climate policy (C+). In a task without C+, Candidate 1 is the candidate who holds C+ in the other appearance of the scenario, so `cc_vote_1` follows the same candidate in both appearances of an activation or removal pair.
+-   In 43 wave 1 tasks without C+ the two candidates are identical on party, policies and valence and Candidate 1 was picked at random (seed 42).
+
+### 2.2 Choice and follow-up outcomes
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `cc_vote_1` | integer | 0; 1 | Candidate 1 chosen=1; Candidate 2 chosen=0. |
+| `choice_screen_raw` | numeric | 1 left; 2 right | Original physical-screen selection; `cc_vote_1` recodes it to the analytical candidate. |
+| `cc_c{1,2}_feeling` | numeric | 0–100 | Feeling thermometer for the candidate. |
+| `turnout` | numeric | 0–10 | Task turnout 0–10 scale. |
+| `cc_c{1,2}_env_support` | numeric | 0–10; NA | Candidate-specific environment follow-up; NA where not asked. |
+| `cc_c{1,2}_corrupt` | numeric | 0–10; NA | Candidate-specific corruption follow-up; NA where not asked. |
+| `page_seconds` | numeric | Seconds | Time spent on the task page. |
+
+The environment and corruption follow-ups are asked on the last task of set 2 for everyone and on the last task of set 1 for about 10% of the respondents.
+
+------------------------------------------------------------------------
+
+## 3. Scenario Content and Climate/Valence Treatment
+
+### 3.1 Issues, positions and parties
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `cc_policy{1,2}_issue` | character | taxes; infrastructure; defense; immigration; transgender; abortion | Issue shown in each displayed policy slot; both candidates share the slot's issue. |
+| `cc_policy{1,2}_domain` | character | economic; social | Economic or social family of the issue in each displayed slot; both candidates share it, and the two slots always differ. Either slot can hold either family. |
+| `cc_c{1,2}_policy{1,2}_position` | factor | left; center; right | Position within the displayed issue's three-position battery (unordered factor). |
+
+### 3.2 Attribute texts as shown
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `cc_c{1,2}_party_text` | character | hidden; party name | Party shown, named from the country and the party code (Appendix B); codes 1–7 mean different parties in DE and UK. hidden means no party label was shown, not missing data; preference matches are then NA. |
+| `cc_c{1,2}_policy{1,2}_text` | character | Full statement text | Policy statement shown in the display slot; Appendix E lists the positions. |
+| `cc_c{1,2}_climate_text` | character | Full statement text | Climate statement as shown in the respondent's wave and country: neutral codes 1–6 or C+ codes 7–15 (Appendices A1 and A3). |
+| `cc_c{1,2}_valence_text` | character | Full statement text | Valence statement as shown: routine codes 1–7 or negative codes 8–12 (Appendix A2). |
+
+### 3.3 Scenario-level climate and valence treatment
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `cc_cplus` | integer | 0; 1 | The task has a costly climate policy (C+). The C+ candidate is Candidate 1. |
+| `cc_climate_item` | factor | control; monetary_fuel; monetary_food; monetary_delivery; community_factories; community_facilities; behavioural_speed; behavioural_appliances; cultural_menus; cultural_homes | C+ statement shown by Candidate 1, named as the perceived-cost item that rates it (`cost_<value>`, Section 6.1). control when no C+ is shown (reference). Wording by wave in Appendix D. |
+| `cc_vminus` | integer | −1; 0; 1 | Negative valence on Candidate 2=−1, neither=0, Candidate 1=1. As a three-level factor it is the location of the negative statement; reference none. |
+| `cc_valence_item` | factor | control; crime; unemployment; corruption_gifts; corruption_hiring; corruption_contracts | Negative statement shown, on the candidate given by `cc_vminus`, named as the evaluation that rates it (`valence_<value>`, Section 6.2). control when no negative statement is shown (reference). |
+| `cc_climate_domain` | factor | control; monetary; community; behavioural; cultural | Cost domain of the C+ statement from `cc_climate_item`: 7–9 monetary, 10–11 community, 12–13 behavioural, 14–15 cultural. control when no C+ is shown (reference). |
+| `cc_valence_domain` | factor | control; crime; unemployment; corruption | Domain of the negative statement from `cc_valence_item`: 8 crime, 9 unemployment, 10–12 corruption. control when no negative statement is shown (reference); the side is `cc_vminus`. |
+
+| Design feature | Wave 1 | Wave 2 |
+|----|----|----|
+| Probability of C+ in set 1 | 1/2 | 1/2 |
+| Probability of C+ in set 2 | 5/6 | 5/6 |
+| Negative valence statement | 2/3 of the tasks | 2/3 of the tasks |
+| C+ and negative valence both present | Always on the same candidate | Same or opposing candidate |
+| C+ in both sets | Always the same candidate | Same or other candidate (`transfer`) |
+| Party labels | Shown or hidden for the whole interview, half of the respondents each | Same |
+| Order of the two policies | Drawn per task | Drawn per respondent |
+
+------------------------------------------------------------------------
+
+## 4. Respondent-Matched Evaluations Used in the Conjoint
+
+### 4.1 Candidate-level matched evaluations
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `cc_c{1,2}_policy{1,2}_rating` | numeric | 0–10 | Respondent's rating of the displayed policy position in original points. |
+| `cc_c{1,2}_policy{1,2}_rank` | integer | 1–3 | Dense rank within the respondent's issue battery; 1=most preferred; ties share rank. |
+| `cc_c{1,2}_policy{1,2}_ideal` | integer | 0; 1 | Displayed position is top-ranked in the respondent's issue battery; ties may yield multiple ideals. |
+| `cc_c{1,2}_party_rating` | numeric | 0–10; NA | Respondent's rating of the displayed party; hidden parties have NA matches. |
+| `cc_c{1,2}_party_rank` | integer | 1–N; NA | Dense party rank among observed ratings; party-set sizes are in Appendix B. |
+| `cc_c{1,2}_party_ideal` | integer | 0; 1; NA | Displayed party is top-ranked among observed party ratings; ties count as ideals. |
+| `cc_c{1,2}_party_future` | integer | 0; 1; NA | Displayed party is the one the respondent would vote for (`vote_intention`). NA when the respondent would not vote or the party is hidden. |
+
+Dense ranks assign 1 to the highest rating and share ranks for ties: ratings 10, 10, 7 become ranks 1, 1, 2.
+
+### 4.2 Derived difference variables for analysis
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `cc_policy{1,2}_rating` | numeric | −10 to 10 | Candidate 1 minus Candidate 2 policy rating in original points. Positive favors Candidate 1. |
+| `cc_policy{1,2}_rank` | integer | −2 to 2 | Candidate 2 rank minus Candidate 1 rank; positive favors Candidate 1. |
+| `cc_policy{1,2}_ideal` | integer | −1; 0; 1 | Candidate 1 ideal indicator minus Candidate 2 ideal indicator. |
+| `cc_policy{1,2}_rating_issue_norm` | numeric | Rating difference / issue gap | Policy rating difference divided by the gap constant of its country and issue (Appendix F). A descriptive unit conversion, not a weight. |
+| `cc_party_rating` | numeric | −10 to 10; NA | Candidate 1 minus Candidate 2 party rating in original points. |
+| `cc_party_rank` | integer | −(N−1) to N−1; NA | Candidate 2 party rank minus Candidate 1 party rank. |
+| `cc_party_ideal` | integer | −1; 0; 1; NA | Candidate 1 party-ideal indicator minus Candidate 2 indicator. |
+| `cc_party_future` | integer | −1; 0; 1; NA | Candidate 1 future-vote match minus Candidate 2 match. |
+
+### 4.3 Scenario-level respondent preference summaries
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `cc_c{1,2}_policy{1,2}_spatial` | character | left; center; right; underscore-joined ties | Respondent's preferred position(s) in the displayed issue's full battery. Same summary for both candidates within a slot. |
+| `cc_c{1,2}_policy{1,2}_shape` | character | Seven shape labels | Shape of the respondent's three-position issue battery; definitions in Appendix C. |
+
+------------------------------------------------------------------------
+
+## 5. Respondent Policy Battery (pol\_ prefix)
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `pol_{issue}_rating_{L,C,R}` | numeric | 0–10 | Raw rating of the left, center or right position in the full issue battery. |
+| `pol_{issue}_rank_{L,C,R}` | integer | 1–3 | Descending dense rank of the position among the three issue ratings. |
+| `pol_{issue}_ideal_{L,C,R}` | integer | 0; 1 | 1 for any top-ranked position. |
+| `pol_{issue}_shape` | character | acquiescent; nay; indifference; single_dipped; single_plateaued; soft_monotonic; strict_monotonic | Descriptive battery typology, in precedence order; exact rules in Appendix C. |
+| `pol_{issue}_spatial` | character | left; center; right; underscore-joined ties | All highest-rated positions of the battery. |
+
+------------------------------------------------------------------------
+
+## 6. Climate, Valence and Political Attitudes
+
+### 6.1 Perceived-cost battery
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `cost_monetary_{fuel,food,delivery}` | numeric | 1–10 | Perceived negative effect on personal finances: fuel and heating tax (C+ code 7), imported-food tax (8), delivery fee (9). |
+| `cost_community_{factories,facilities,trees}` | numeric | 1–10 | Perceived negative effect on the local area: factory closures (10), facility ban (11), roadside trees (Q2 only). |
+| `cost_behavioural_{speed,appliances,shower}` | numeric | 1–10 | Perceived negative effect on habits and comfort: speed limits (12), peak-hour appliance ban (13), shower limit (Q2 only). |
+| `cost_cultural_{menus,homes,woodfires}` | numeric | 1–10 | Perceived negative effect on values and way of life: vegetarian menus (14), single-family home ban (15), outdoor wood fires (Q2 only). |
+
+Q2 runs from 1 = not at all to 10 = very negatively. Nine items correspond to the C+ statements of the experiment. Roadside trees, showers and outdoor wood fires appear only here. The wording of the nine is in Appendix A3, that of the other three in Appendix D.
+
+### 6.2 Valence statement evaluations
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `valence_control_{1,2,3,4,5,6,7}` | numeric | 0–10; NA | Evaluation of the seven routine statements; the number is the valence code 1–7. Each respondent rated 3 of the 7. |
+| `valence_crime` | numeric | 0–10 | Evaluation of the crime-increase statement (valence code 8). |
+| `valence_unemployment` | numeric | 0–10 | Evaluation of the unemployment-increase statement (valence code 9). |
+| `valence_corruption_{gifts,hiring,contracts}` | numeric | 0–10 | Evaluations of the three corruption statements: undisclosed gifts (10), favoured relatives in hiring (11), contracts to connected firms (12). |
+
+Each respondent rated 3 of the 7 neutral statements, drawn at random, and all the five negative ones. The texts are in Appendix A2.
+
+### 6.3 Climate attitudes
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `climate_concern` | numeric | 1–5 | Q5_1, "To what extent are you concerned about climate change?" 1 not at all, 2 not very, 3 somewhat, 4 very, 5 extremely concerned. |
+| `climate_cause` | factor | human; natural; no_climate_change | Q5_2, "Concerning this climate change that we hear about, would you say…" mainly due to human activity (reference), mainly a natural phenomenon, or that there is no climate change. |
+
+### 6.4 Vote intention and party ratings
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `vote_intention` | factor | Party name (Appendix B); would_not_vote | Party the respondent would vote for at a general election held tomorrow (VOTE_DE, VOTE_UK), with the German and UK parties in one variable. Respondents who answered don't know were asked which party they would choose if they had to (VOTE_DE_9, VOTE_UK_9) and carry that answer, so there is no don't-know level and the follow-up answers are not marked. |
+| `turnout_intention` | factor | would_vote; would_not_vote; dont_know | First answer to the same question (VOTE_DE, VOTE_UK), before the follow-up: would_vote named a party, would_not_vote would not vote, dont_know did not know. Use it for turnout or the share not voting; would_not_vote in vote_intention also counts the don't-knows who chose not voting in the follow-up. |
+| `party_rating_{cdu_csu,spd,greens_de,fdp,afd,linke,bsw}` | numeric | 0–10; NA in the UK | Q4_1_DE, closeness of each German party to the respondent's views from 0 very far to 10 very close: CDU/CSU, SPD, Greens, FDP, AfD, Die Linke, BSW. |
+| `party_rating_{reform,greens_uk,labour,libdem,conservative,snp,plaid}` | numeric | 0–10; NA in Germany | Q4_1_UK, the same rating for the UK parties: Reform UK, Green Party, Labour Party, Liberal Democrats, Conservative Party, Scottish National Party, Plaid Cymru. The SNP was rated in Scotland only and Plaid Cymru in Wales only. |
+
+### 6.5 Populism and local attachment
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `pop_antielite_{interests,dishonest}` | numeric | 1–7; NA if not asked | Anti-elitism (Q3_2_1), 1 completely disagree to 7 completely agree: the interests of the political elites are fundamentally different from those of the common people; the political elites are fundamentally dishonest. Asked of a random half of respondents. |
+| `pop_people_{will,citizen}` | numeric | 1–7; NA if not asked | People-centrism (Q3_2_2): the will of the people should be the highest principle in this country's politics; I would prefer to be represented by an ordinary citizen than by a professional politician. |
+| `pop_manichean_{compromise,good_evil}` | numeric | 1–7; NA if not asked | Manichean outlook (Q3_2_3): what politicians call compromise is renouncing your own principles; politics essentially consists of two groups, the good common people and the corrupt elites. |
+| `local_attachment` | numeric | 1–10; NA if not asked | Q3_4_1, "To what extent do you feel attached to your local community?" 1 not at all to 10 very strongly. Asked of the other random half, which did not get the populism items. |
+| `local_grievance_{unheard,spending,looked_down}` | numeric | 1–10; NA if not asked | Q3_4_2, 1 strongly disagree to 10 strongly agree: politicians in London (Germany: Berlin) are not listening to people in my local community; my local community does not receive its fair share of public spending compared to people in other places; people in the rest of the UK (Germany) look down on us. |
+
+The populism items and the local block were each shown to a random half of the respondents. NA means not asked.
+
+------------------------------------------------------------------------
+
+## 7. Exclusion Flags and Analytical Samples
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `eligible_quality8` | logical | TRUE; FALSE | Main sample: a completed interview with none of the eight exclusion flags. On all three datasets; a task is in the main sample exactly when its interview is. |
+| `flag_speeder_comp` | integer | 0 pass; 1 flagged | Total interview time \<446 s (DE) /412 s (UK) for original Wave 1 and fresh Wave 2; shorter recontacts \<277 s / 281 s. Wave 2 thresholds govern both waves. |
+| `flag_speeder_conjoint` | integer | 0 pass; 1 flagged | Time on the 24 task pages \<244.31 s (DE) /222.17 s (UK). |
+| `flag_speeder_page` | integer | 0 pass; 1 flagged | Median of the 22 task-page times left after dropping the last task shown in each block \<7.8 s (DE) /7 s (UK). |
+| `flag_inconsistent_choice` | integer | 0 pass; 1 flagged | Chosen candidate has a strictly lower feeling thermometer (`cc_c{1,2}_feeling`) than the opponent in at least 13 of 24 tasks. Ties do not count. |
+| `flag_rating_straightliner` | integer | 0 pass; 1 flagged | Exactly one distinct value across all 48 feeling thermometers. |
+| `flag_straightliner` | integer | 0 pass; 1 flagged | Same side of the screen chosen in at least 19 of 24 tasks. |
+| `flag_invisible_trap` | integer | 0 pass; 1 flagged | An invisible question was answered (Invisible_trapr1 equals 1). |
+| `flag_turnout_impossible` | integer | 0 pass; 1 flagged | A turnout answer above 10. |
+| `attention_colors_pass` | logical | TRUE; FALSE | Q6 colour check: exactly options 3 and 5 of the eight shown were selected. Diagnostic only; recontacts carry their Wave 1 answer. |
+| `attention_interest_pass` | logical | TRUE; FALSE | Q9 interest check: exactly rows 1 and 5. German Wave 1 answers, which German recontacts carry, also pass with exactly rows 2 and 5, because the German text named row 2. Diagnostic only. |
+
+-   The main sample is the completed interviews with none of the eight flags.
+-   In wave 2 the vendor removed most of the flagged respondents during the fieldwork, in wave 1 it did not. Interviews outside the main sample:
+    -   `wave1`: 268 of 2,204
+    -   `fresh`: 8 of 1,259
+    -   `recontact`: 0 of 1,266
+-   The two attention checks do not define eligibility.
+
+------------------------------------------------------------------------
+
+## 8. Survey and Experimental Design Weights
+
+### 8.1 Respondent-level survey weights
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `w_survey_pooled_quality8` | numeric | positive; NA | Survey weight for the two waves together as one sample. Main-sample interviews only. |
+| `w_survey_w2_quality8` | numeric | positive; NA | Survey weight for wave 2 alone, fresh and recontact together. NA for wave 1. |
+
+-   The weights rake gender, age, region and education to the vendor's quota targets, within country. Each cohort keeps its observed share.
+-   Wave 1 is not weighted alone.
+-   The 7 main-sample interviews with gender Other or Prefer not to answer have no weight.
+-   The education groups are the vendor's (`education_quotas`), not `education_isced`.
+
+### 8.2 Experimental design weights
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `design_weight_pooled_valence` | numeric | positive; NA | Task weight that balances the position of the negative valence statement when the two waves are pooled. |
+| `design_weight_pooled_order_valence` | numeric | positive; NA | Same, and also balances which set is shown first. |
+| `pair_weight_pooled_valence` | numeric | positive; NA | Weight for models on the two appearances of a scenario. Same value on both rows of a pair. |
+
+-   Wave 2 alone needs no design weight. Never use these weights on one wave only. They are NA outside the main sample.
+-   In wave 2 the negative statement is on Candidate 1, on Candidate 2 or on none, a third each. In wave 1 it is never on Candidate 2. The weights give the pooled data a third each.
+-   $r$ is the number of wave 1 over wave 2 main-sample interviews in the country (0.805 in Germany, 0.733 in the UK) and $c = (1+r)/(1+2r)$.
+
+| Task                                      | `design_weight_pooled_valence` |
+|-------------------------------------------|--------------------------------|
+| Wave 1                                    | $c$                            |
+| Wave 2, negative statement on Candidate 1 | $c$                            |
+| Wave 2, no negative statement             | $(1+r)c$                       |
+| Wave 2, negative statement on Candidate 2 | $(1+2r)c$                      |
+
+-   `design_weight_pooled_order_valence` uses $c = (1+r)/(1+4r)$. Wave 2 interviews that show set 2 first take $(1+4r)c$ on every task; the others take $c$, $(1+2r)c$ and $(1+4r)c$ in the three cells above.
+-   `pair_weight_pooled_valence` uses the position of the negative statement in the appearance with C+, with $c_s = (1+2r)/(1+4r)$:
+
+| Pair type | Wave 1 | Wave 2, no negative | Wave 2, own negative | Wave 2, opponent negative |
+|----|----|----|----|----|
+| Activation / removal | $c$ | $(1+r)c$ | $c$ | $(1+2r)c$ |
+| Treated stay | $c_s$ | $(1+2r)c_s$ | $c_s$ | $(1+4r)c_s$ |
+| Transfer | — | $(1+r)c$ | $(1+r)c$ | $(1+r)c$ |
+
+-   The 21 main-sample `treated_twice_ambiguous` pairs have no pair weight.
+
+### 8.3 Combined survey × design weights
+
+| Variable | Type | Values | Description |
+|----|----|----|----|
+| `w_combined_pooled_valence_quality8` | numeric | positive; NA | `w_survey_pooled_quality8` times the factor of `design_weight_pooled_valence`, with $r$ taken from the sums of the survey weight. |
+
+------------------------------------------------------------------------
+
+## Appendix A: Climate and Valence Item Map
+
+### A1. Neutral climate statements
+
+| Code | Statement |
+|----|----|
+| 1 | Attended administrative meetings of the national climate commission. |
+| 2 | Served on a committee reviewing climate-related amendments. |
+| 3 | Took part in routine meetings related to existing international climate agreements. |
+| 4 | Contributed to internal party notes on negotiation procedures for climate discussions. |
+| 5 | Participated in a parliamentary working group related to current climate policy. |
+| 6 | Joined stakeholder consultations about routine legislative protocol on climate. |
+
+### A2. Valence statements
+
+| Code | Item | Type | Statement |
+|----|----|----|----|
+| 1 | `valence_control_1` | neutral | Attended a meeting on administrative procedures. |
+| 2 | `valence_control_2` | neutral | Participated in a review of guidelines for public programs. |
+| 3 | `valence_control_3` | neutral | Took part in discussions about reporting requirements. |
+| 4 | `valence_control_4` | neutral | Joined a session on documentation practices. |
+| 5 | `valence_control_5` | neutral | Contributed to a review of program criteria. |
+| 6 | `valence_control_6` | neutral | Attended a discussion on policy implementation guidelines. |
+| 7 | `valence_control_7` | neutral | Participated in a meeting about recordkeeping procedures. |
+| 8 | `valence_crime` | negative | Crime increased by 5% while mayor. |
+| 9 | `valence_unemployment` | negative | Unemployment increased by 5% while mayor. |
+| 10 | `valence_corruption_gifts` | negative | Came under scrutiny for failing to disclose expensive gifts from wealthy supporters. |
+| 11 | `valence_corruption_hiring` | negative | Came under scrutiny for favoring relatives in public-sector hiring. |
+| 12 | `valence_corruption_contracts` | negative | Came under scrutiny for awarding public contracts to politically connected firms. |
+
+### A3. Costly climate statements (C+)
+
+| Code | cc_climate_item | Wave 1 | Wave 2 |
+|----|----|----|----|
+| 7 | `monetary_fuel` | Increase taxes on fuel for cars and home heating, resulting in higher energy bills and transportation costs. | Increase taxes on fuel for cars and home heating to reduce carbon emissions. |
+| 8 | `monetary_food` | Increase taxes on food imported from outside Europe, increasing everyday food expenses. | Increase taxes on food imported from outside Europe, to reduce carbon emissions linked to shipping. |
+| 9 | `monetary_delivery` | Add a €0.10 fee to each package and letter delivery to encourage more efficient, bundled shipping. | Add a €0.10 fee to each package and letter delivery to encourage bundled and less polluting shipping. |
+| 10 | `community_factories` | Phase out outdated factories in your local area that cause pollution, even if this results in job losses in some towns. | Phase out factories in your local area that cause pollution. |
+| 11 | `community_facilities` | Ban the construction of polluting industrial and commercial facilities in your local area, even if this slows down local growth. | Ban the construction of industrial and commercial facilities in your local area to reduce carbon emissions. |
+| 12 | `behavioural_speed` | Lower speed limits on all roads to cut carbon emissions, significantly increasing commute times. | Lower speed limits on all roads to cut carbon emissions. |
+| 13 | `behavioural_appliances` | Ban the use of energy-intensive household appliances (like washing machines and dishwashers) during peak hours, requiring sacrifices in comfort and convenience. | Ban the use of energy-intensive household appliances (like washing machines and dishwashers) during peak hours, to reduce carbon emissions. |
+| 14 | `cultural_menus` | Make vegetarian-only menus mandatory in schools and workplace canteens to shift away from polluting meat-based diets. | Make vegetarian-only menus mandatory in schools and workplace canteens to shift away from polluting meat-based diets. |
+| 15 | `cultural_homes` | Ban the construction of single-family homes to reduce land use, limiting the possibility of living in a detached house with a garden. | Ban the construction of single-family homes to reduce land use. |
+
+The table gives the German version. In the UK the food statement says "outside the UK" and the delivery fee is "£0.10 (10p)", in both waves.
+
+## Appendix B: Party Sets
+
+| Code | Germany   | United Kingdom          |
+|------|-----------|-------------------------|
+| 0    | hidden    | hidden                  |
+| 1    | CDU/CSU   | Reform UK               |
+| 2    | SPD       | Green Party             |
+| 3    | Greens    | Labour Party            |
+| 4    | FDP       | Liberal Democrats       |
+| 5    | AfD       | Conservative Party      |
+| 6    | Die Linke | Scottish National Party |
+| 7    | BSW       | Plaid Cymru             |
+
+England and Northern Ireland have five parties; Scotland and Wales each add their own national party, for six.
+
+| Country/region | Parties in battery | Possible dense ranks | Possible rank contrast |
+|----|----|----|----|
+| Germany | 7 | 1–7 | −6 to 6 |
+| England / Northern Ireland | 5 | 1–5 | −4 to 4 |
+| Scotland | 6 | 1–6 | −5 to 5 |
+| Wales | 6 | 1–6 | −5 to 5 |
+
+## Appendix C: Shape Typology Labels
+
+Let L, C and R be the three policy ratings. Apply these rules in the order shown.
+
+| Label | Rule | Interpretation |
+|----|----|----|
+| `acquiescent` | L = C = R \> 7 | All positions rated equally high. |
+| `nay` | L = C = R \< 3 | All positions rated equally low. |
+| `indifference` | L = C = R, from 3 through 7 | Equal middle-range ratings. |
+| `single_dipped` | C \< L and C \< R | Center rated below both endpoints. |
+| `single_plateaued` | L = C \> R or R = C \> L | Center and one endpoint tie at the top. |
+| `soft_monotonic` | L \> C = R or R \> C = L | One endpoint higher; other two tied below. |
+| `strict_monotonic` | All other patterns | Includes center-peaked patterns. |
+
+The spatial summary records every maximum-rated position: `left`, `center`, `right`, `left_center`, `left_right`, `center_right`, or `left_center_right`.
+
+## Appendix D: Wording of the Perceived-Cost Items by Wave
+
+Nine of the twelve items are the C+ statements of the experiment, and their wording is in Appendix A3 (`cost_<cc_climate_item>`). Wave 1 and recontact respondents rated the wave 1 wording, fresh respondents the wave 2 wording.
+
+The three items below were rated but are not part of the experiment. Their wording is the same in the two waves.
+
+| Variable | Statement |
+|----|----|
+| `cost_community_trees` | Plant more trees along roadsides in your local area to improve air quality, even if this causes occasional disruptions to parking and traffic. |
+| `cost_behavioural_shower` | Impose a 20-minute shower limit, monitored through hot water meters, to reduce excessive energy use. |
+| `cost_cultural_woodfires` | Limit the use of outdoor wood fires to reduce pollution from smoke and emissions. |
+
+## Appendix E: Policy Position Text
+
+| Issue | Position | Germany | United Kingdom |
+|----|----|----|----|
+| `taxes` | left | Increase personal income tax to increase assistance for poor households. | same |
+| `taxes` | center | Maintain income tax and spending for public health system as they stand. | same |
+| `taxes` | right | Cut personal income taxes and reduce assistance for poor households. | same |
+| `infrastructure` | left | Abolish the debt brake to significantly increase public investment in infrastructure. | Increase public debt to significantly increase public investment in infrastructure. |
+| `infrastructure` | center | Loosen the debt brake to allow limited increases in public investment in infrastructure. | Keep borrowing about the same to maintain public investment in infrastructure at roughly its current level. |
+| `infrastructure` | right | Maintain the debt brake to ensure fiscal discipline and limit investment in infrastructure. | Reduce public debt to ensure fiscal discipline and limit public investment in infrastructure. |
+| `defense` | left | Reduce military spending to 1% of GDP and promote diplomatic solutions. | same |
+| `defense` | center | Maintain current military spending to 2% of GDP. | same |
+| `defense` | right | Significantly increase military spending to 5% of GDP. | same |
+| `immigration` | left | Provide a pathway to citizenship for undocumented immigrants and reduce deportations. | same |
+| `immigration` | center | Maintain current immigration policies and enforcement levels. | same |
+| `immigration` | right | Increase border controls, deportations, and limit pathways to citizenship. | same |
+| `transgender` | left | Make it easier to perform sex transition for transgender teenagers. | same |
+| `transgender` | center | Keep current rules on sex transition for transgender teenagers, subject to strict medical approval. | same |
+| `transgender` | right | Ban sex transition for transgender teenagers. | same |
+| `abortion` | left | Extend the limit for abortion from 14 to 18 weeks pregnant, on request. | Extend the limit for abortion from 24 to 28 weeks pregnant, on request. |
+| `abortion` | center | Keep the current limit for abortion at 14 weeks pregnant, with the required medical assessment. | Keep the current limit for abortion at 24 weeks pregnant, with the required medical assessment. |
+| `abortion` | right | Reduce the limit for abortion from 14 to 10 weeks pregnant, with the required medical assessment. | Reduce the limit for abortion from 24 to 12 weeks pregnant, with the required medical assessment. |
+
+## Appendix F: Issue-Gap Normalization Constants
+
+Mean difference between the highest and the second highest rating of an issue, by country. The two waves are pooled. Main sample, each person once.
+
+| Issue            | Germany | UK   |
+|------------------|---------|------|
+| `taxes`          | 3.72    | 3.53 |
+| `infrastructure` | 3.72    | 3.12 |
+| `defense`        | 4.16    | 3.73 |
+| `immigration`    | 4.95    | 4.53 |
+| `transgender`    | 4.56    | 4.53 |
+| `abortion`       | 4.28    | 4.08 |

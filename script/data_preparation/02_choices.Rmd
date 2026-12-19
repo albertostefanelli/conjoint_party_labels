@@ -1,0 +1,687 @@
+---
+title: "Green Costs, Germany and UK (2026): Import and Process Candidate Choice Data"
+author: "Alberto Stefanelli / Théodore Tallent"
+date: "Last Updated: `r format(Sys.time(), '%d %B, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    df_print: paged
+    code_folding: show
+---
+
+<style>
+table { border-collapse: collapse; }
+table th, table td { border: 1px solid #999 !important; }
+</style>
+
+# Overview
+
+This script processes and cleans the candidate choice experiment of both survey waves,
+preparing it for integration with respondent-level covariates.
+
+Output is `choice_data.rds`, used as input by `01_respondents.Rmd`.
+
+**Key processing steps:**
+
+1. Load the two raw SPSS files
+2. Reshape wave 1 to one row per candidate and stack it with wave 2
+3. Reconstruct the candidate-level attributes and the texts shown
+4. Standardize C+ to Candidate 1
+5. Create climate and valence treatment indicators
+6. Link the two appearances of each scenario
+7. Save `choice_data.rds`
+
+Included interviews (N = 4729 completed interviews, 24 tasks each):
+
+- Wave 1: Germany 1161, UK 1043
+- Wave 2, fresh sample: Germany 559, UK 700
+- Wave 2, recontact of wave 1 respondents: Germany 702, UK 564
+
+## Setup
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+rm(list = ls(all = TRUE))
+
+library(here)
+here::i_am("script/data_preparation/02_choices.Rmd")
+library(haven)
+library(dplyr)
+library(tidyr)
+library(stringr)
+
+gc_wave1_file <- here("data", "green_costs", "wave1", "respondents", "final", "260427_second_analysis.sav")
+gc_wave2_file <- here("data", "green_costs", "wave2", "intermediate", "int_4", "combined_long_full - 20261020 v4.sav")
+gc_final_dir <- here("data", "green_costs", "final")
+dir.create(gc_final_dir, recursive = TRUE, showWarnings = FALSE)
+```
+
+# 1. Import Raw Data
+
+## 1.1 Load SPSS Data
+
+- Wave 1 is wide: one row per respondent, the 24 tasks in columns
+- Wave 2 is long: one row per candidate, 48 rows per interview
+  - `SAMPLE_TYPE` 1 is the fresh sample, 2 the recontact of wave 1 respondents
+  - `status` 3 is a completed interview. Only completed interviews are kept
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+
+df_w1 <- read_sav(gc_wave1_file) %>%
+  zap_labels()
+
+df_w2 <- read_sav(gc_wave2_file,
+                  col_select = c(record, SAMPLE_TYPE, IDENTIFIANT, COUNTRY, status, RECODE_REGION_UK,
+                                 region, version, true_set, display_task, orig_question,
+                                 cand, cand_uid, Party, P1, P2, C, V,
+                                 choice_cand, turnout, feeling, env_support, corrupt,
+                                 RECODE_SETc1, RECODE_POLICY_ROTr1,
+                                 matches("^pagetimeQ(7|10)_1_[0-9]+$"))) %>%
+  zap_labels() %>%
+  filter(status == 3)
+
+cat("Wave 1:", nrow(df_w1), "respondents\n")
+cat("Wave 2:", nrow(df_w2) / 48, "completed interviews,", nrow(df_w2), "candidate rows\n")
+
+```
+
+# 2. Reshape Data to Long Format
+
+## 2.1 Wave 1: From Wide to One Row per Candidate
+
+Each respondent sees 12 scenarios twice. `Q7` is the first block (set 1), `Q10` the second (set 2).
+
+- `Q7_RECODE_PARTY_DE_CAND1_3` is the party of candidate 1 in scenario 3 of the first block, for German respondents
+  - `P1` is the economic policy, `P2` the social policy
+  - the UK version of the same field is empty for a German respondent, and viceversa
+- `Q7_ENVIRONMENTAL_CANDIDATE_1_TEXTPIPE_3` and `Q7_VALENCE_CANDIDATE_1_TEXTPIPE_3` are the climate and the valence statement
+- `Q7_1_3` is the vote choice (1 = left candidate, 2 = right candidate) and `Q7_2_3` the turnout
+- `Q7_3_3` and `Q7_4_3` are the feelings towards the left and the right candidate
+  - same for `Q7_5`/`Q7_6` (support for environmental policy) and `Q7_7`/`Q7_8` (corruption)
+- `pagetimeQ7_1_3` is the time spent on scenario 3
+- NB: all these fields are numbered by scenario, not by the order in which the scenarios were shown
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+# party and the two policies of each candidate
+df_w1_policy <- df_w1 %>%
+  select(record, matches("^Q(7|10)_RECODE_(PARTY|P1|P2)_(DE|UK)_CAND[12]_[0-9]+$")) %>%
+  pivot_longer(
+    cols = -record,
+    # break the variable name in four parts: block, attribute, candidate and scenario
+    names_to = c("block", "attribute", "candidate", "scenario"),
+    names_pattern = "Q(7|10)_RECODE_(PARTY|P1|P2)_(?:DE|UK)_CAND([12])_([0-9]+)",
+    values_to = "code",
+    # drop the empty fields of the other country
+    values_drop_na = TRUE
+  ) %>%
+  pivot_wider(names_from = attribute, values_from = code)
+
+# climate and valence statement of each candidate
+df_w1_statement <- df_w1 %>%
+  select(record, matches("^Q(7|10)_(ENVIRONMENTAL|VALENCE)_CANDIDATE_[12]_TEXTPIPE_[0-9]+$")) %>%
+  pivot_longer(
+    cols = -record,
+    names_to = c("block", "attribute", "candidate", "scenario"),
+    names_pattern = "Q(7|10)_(ENVIRONMENTAL|VALENCE)_CANDIDATE_([12])_TEXTPIPE_([0-9]+)",
+    values_to = "code"
+  ) %>%
+  pivot_wider(names_from = attribute, values_from = code) %>%
+  rename(C = ENVIRONMENTAL, V = VALENCE)
+
+# answers to each scenario
+df_w1_answer <- df_w1 %>%
+  select(record, matches("^Q(7|10)_[1-8]_[0-9]+$")) %>%
+  pivot_longer(
+    cols = -record,
+    names_to = c("block", "item", "scenario"),
+    names_pattern = "Q(7|10)_([1-8])_([0-9]+)",
+    values_to = "answer"
+  ) %>%
+  pivot_wider(names_from = item, values_from = answer, names_prefix = "item_")
+
+# time spent on each scenario
+df_w1_pagetime <- df_w1 %>%
+  select(record, matches("^pagetimeQ(7|10)_1_[0-9]+$")) %>%
+  pivot_longer(
+    cols = -record,
+    names_to = c("block", "scenario"),
+    names_pattern = "pagetimeQ(7|10)_1_([0-9]+)",
+    values_to = "page_seconds"
+  )
+```
+
+The order of the candidates and of the scenarios is randomized in wave 1.
+
+- `RECODE_CANDIDATE_ROTr3` = 2 means that the two candidates of scenario 3 swap side on the screen, in both blocks
+- `RECODE_POLICY_ROTr3` = 2 means that the social policy is shown first in scenario 3
+- `Q7_ORDERc5` is the scenario shown in position 5 of the first block
+  - E.g. `Q7_ORDERc5` = 3 means that scenario 3 was the fifth one
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+# rotation of the candidates and of the two policies
+df_w1_rotation <- df_w1 %>%
+  select(record, matches("^RECODE_(CANDIDATE|POLICY)_ROTr[0-9]+$")) %>%
+  pivot_longer(
+    cols = -record,
+    names_to = c("rotation", "scenario"),
+    names_pattern = "RECODE_(CANDIDATE|POLICY)_ROTr([0-9]+)",
+    values_to = "value"
+  ) %>%
+  pivot_wider(names_from = rotation, values_from = value) %>%
+  rename(candidate_rotation = CANDIDATE, policy_rotation = POLICY)
+
+# position in which each scenario was shown
+df_w1_order <- df_w1 %>%
+  select(record, matches("^Q(7|10)_ORDERc[0-9]+$")) %>%
+  pivot_longer(
+    cols = -record,
+    names_to = c("block", "position"),
+    names_pattern = "Q(7|10)_ORDERc([0-9]+)",
+    values_to = "scenario"
+  ) %>%
+  mutate(scenario = as.character(scenario),
+         position = as.numeric(position))
+
+# join everything together
+df_w1_long <- df_w1_policy %>%
+  left_join(df_w1_statement, by = c("record", "block", "scenario", "candidate")) %>%
+  left_join(df_w1_answer, by = c("record", "block", "scenario")) %>%
+  left_join(df_w1_pagetime, by = c("record", "block", "scenario")) %>%
+  left_join(df_w1_rotation, by = c("record", "scenario")) %>%
+  left_join(df_w1_order, by = c("record", "block", "scenario")) %>%
+  left_join(df_w1 %>% select(record, COUNTRY, RECODE_DESIGN, dcm_version), by = "record")
+
+cat("Wave 1 candidate rows:", nrow(df_w1_long), "\n")
+```
+
+The answers are stored by side of the screen, the attributes by candidate. The rotation tells on which side each candidate was.
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+df_w1_long <- df_w1_long %>%
+  mutate(
+    respondent_id      = paste0("wave1:", record),
+    person_id          = paste0("baseline:", record),
+    wave               = 1L,
+    cohort             = "wave1",
+    country            = if_else(COUNTRY == 2, "DE", "UK"),
+    region_design      = case_when(
+      RECODE_DESIGN == 1 ~ "ENG_NI",
+      RECODE_DESIGN == 2 ~ "SCO_WAL",
+      RECODE_DESIGN == 3 ~ "DE"
+    ),
+    version_design     = dcm_version,
+    true_set           = if_else(block == "7", 1, 2),
+    scenario           = as.numeric(scenario),
+    candidate          = as.numeric(candidate),
+    # set 1 is always shown first in wave 1
+    chronological_task = (true_set - 1) * 12 + position,
+    screen_side        = if_else(candidate_rotation == 2, 3 - candidate, candidate),
+    party_code         = PARTY,
+    choice_screen      = item_1,
+    turnout            = item_2,
+    feeling            = if_else(screen_side == 1, item_3, item_4),
+    env_support        = if_else(screen_side == 1, item_5, item_6),
+    corrupt            = if_else(screen_side == 1, item_7, item_8)
+  )
+```
+
+Wave 1 has no candidate id that links a candidate across the two blocks, and the two candidates can swap place between blocks.
+Party, the two policies and the valence statement do not change between blocks, so they identify the candidate.
+
+- `candidate_uid` is the number the candidate has in the first block
+- NB: in 70 scenarios the two candidates have the same party, policies and valence statement and cannot be told apart. `candidate_uid` is missing there
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+df_w1_uid <- df_w1_long %>%
+  filter(true_set == 1) %>%
+  group_by(respondent_id, scenario, party_code, P1, P2, V) %>%
+  summarise(candidate_uid = if_else(n() == 1, first(candidate), NA_real_), .groups = "drop")
+
+df_w1_long <- df_w1_long %>%
+  left_join(df_w1_uid, by = c("respondent_id", "scenario", "party_code", "P1", "P2", "V")) %>%
+  select(respondent_id, person_id, wave, cohort, country, region_design, version_design,
+         true_set, scenario, chronological_task, candidate, candidate_uid, screen_side,
+         party_code, P1, P2, C, V, policy_rotation,
+         choice_screen, turnout, feeling, env_support, corrupt, page_seconds)
+```
+
+## 2.2 Wave 2: Already One Row per Candidate
+
+- `cand` is the side of the screen (1 = left, 2 = right) and `cand_uid` the id of the candidate, the same in both sets
+- `true_set` is the set, `orig_question` the scenario and `display_task` the position within the block
+- `RECODE_SETc1` is the set shown first. It is randomized in wave 2
+- `RECODE_POLICY_ROTr1` = 2 means that the social policy is shown first. Same order for all the tasks of a respondent
+- `pagetimeQ7_1_5` is the time spent on the fifth task of the first block shown, whatever the set
+- Party 6 is the Scottish National Party in Scotland and Plaid Cymru in Wales (`RECODE_REGION_UK` = 10). Wave 1 already uses 7 for Plaid Cymru
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+df_w2 <- df_w2 %>%
+  mutate(display_block = if_else(true_set == RECODE_SETc1, 1, 2))
+
+# time spent on each task, by block and position
+df_w2_pagetime <- df_w2 %>%
+  distinct(SAMPLE_TYPE, record, .keep_all = TRUE) %>%
+  select(SAMPLE_TYPE, record, starts_with("pagetime")) %>%
+  pivot_longer(
+    cols = starts_with("pagetime"),
+    names_to = c("display_block", "display_task"),
+    names_pattern = "pagetimeQ(7|10)_1_([0-9]+)",
+    values_to = "page_seconds"
+  ) %>%
+  mutate(display_block = if_else(display_block == "7", 1, 2),
+         display_task  = as.numeric(display_task))
+
+df_w2_long <- df_w2 %>%
+  left_join(df_w2_pagetime, by = c("SAMPLE_TYPE", "record", "display_block", "display_task")) %>%
+  transmute(
+    respondent_id      = paste0("wave2:", SAMPLE_TYPE, ":", record),
+    person_id          = if_else(SAMPLE_TYPE == 2, paste0("baseline:", IDENTIFIANT), paste0("fresh:", record)),
+    wave               = 2L,
+    cohort             = if_else(SAMPLE_TYPE == 1, "fresh", "recontact"),
+    country            = if_else(COUNTRY == 2, "DE", "UK"),
+    region_design      = region,
+    version_design     = version,
+    true_set           = true_set,
+    scenario           = orig_question,
+    chronological_task = (display_block - 1) * 12 + display_task,
+    candidate          = cand,
+    candidate_uid      = cand_uid,
+    screen_side        = cand,
+    party_code         = if_else(region == "SCO_WAL" & Party == 6 & RECODE_REGION_UK == 10, 7, Party),
+    P1, P2, C, V,
+    policy_rotation    = RECODE_POLICY_ROTr1,
+    choice_screen      = choice_cand,
+    turnout, feeling, env_support, corrupt, page_seconds
+  )
+
+# stack the two waves
+df_candidates <- bind_rows(df_w1_long, df_w2_long)
+
+cat("Candidate rows:", nrow(df_candidates), "\n")
+table(df_candidates$cohort, df_candidates$country) / 48
+```
+
+# 3. Reconstruct Candidate-Level Attributes
+
+## 3.1 Policy Positions
+
+Each task shows two policies, one economic and one social. Both candidates take a position on the same issue.
+
+- Codes 1-3, 4-6 and 7-9 are the three issues, each with a left, center and right position
+- The infrastructure and the abortion statements differ between Germany and the UK
+- Slot 1 is the policy shown first. It is the economic one unless the rotation is 2
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+policy_text <- tribble(
+  ~domain,    ~code, ~issue,           ~country, ~text,
+  "economic", 1,     "taxes",          "DE",     "Increase personal income tax to increase assistance for poor households.",
+  "economic", 2,     "taxes",          "DE",     "Maintain income tax and spending for public health system as they stand.",
+  "economic", 3,     "taxes",          "DE",     "Cut personal income taxes and reduce assistance for poor households.",
+  "economic", 4,     "infrastructure", "DE",     "Abolish the debt brake to significantly increase public investment in infrastructure.",
+  "economic", 5,     "infrastructure", "DE",     "Loosen the debt brake to allow limited increases in public investment in infrastructure.",
+  "economic", 6,     "infrastructure", "DE",     "Maintain the debt brake to ensure fiscal discipline and limit investment in infrastructure.",
+  "economic", 7,     "defense",        "DE",     "Reduce military spending to 1% of GDP and promote diplomatic solutions.",
+  "economic", 8,     "defense",        "DE",     "Maintain current military spending to 2% of GDP.",
+  "economic", 9,     "defense",        "DE",     "Significantly increase military spending to 5% of GDP.",
+  "social",   1,     "immigration",    "DE",     "Provide a pathway to citizenship for undocumented immigrants and reduce deportations.",
+  "social",   2,     "immigration",    "DE",     "Maintain current immigration policies and enforcement levels.",
+  "social",   3,     "immigration",    "DE",     "Increase border controls, deportations, and limit pathways to citizenship.",
+  "social",   4,     "transgender",    "DE",     "Make it easier to perform sex transition for transgender teenagers.",
+  "social",   5,     "transgender",    "DE",     "Keep current rules on sex transition for transgender teenagers, subject to strict medical approval.",
+  "social",   6,     "transgender",    "DE",     "Ban sex transition for transgender teenagers.",
+  "social",   7,     "abortion",       "DE",     "Extend the limit for abortion from 14 to 18 weeks pregnant, on request.",
+  "social",   8,     "abortion",       "DE",     "Keep the current limit for abortion at 14 weeks pregnant, with the required medical assessment.",
+  "social",   9,     "abortion",       "DE",     "Reduce the limit for abortion from 14 to 10 weeks pregnant, with the required medical assessment.",
+  "economic", 1,     "taxes",          "UK",     "Increase personal income tax to increase assistance for poor households.",
+  "economic", 2,     "taxes",          "UK",     "Maintain income tax and spending for public health system as they stand.",
+  "economic", 3,     "taxes",          "UK",     "Cut personal income taxes and reduce assistance for poor households.",
+  "economic", 4,     "infrastructure", "UK",     "Increase public debt to significantly increase public investment in infrastructure.",
+  "economic", 5,     "infrastructure", "UK",     "Keep borrowing about the same to maintain public investment in infrastructure at roughly its current level.",
+  "economic", 6,     "infrastructure", "UK",     "Reduce public debt to ensure fiscal discipline and limit public investment in infrastructure.",
+  "economic", 7,     "defense",        "UK",     "Reduce military spending to 1% of GDP and promote diplomatic solutions.",
+  "economic", 8,     "defense",        "UK",     "Maintain current military spending to 2% of GDP.",
+  "economic", 9,     "defense",        "UK",     "Significantly increase military spending to 5% of GDP.",
+  "social",   1,     "immigration",    "UK",     "Provide a pathway to citizenship for undocumented immigrants and reduce deportations.",
+  "social",   2,     "immigration",    "UK",     "Maintain current immigration policies and enforcement levels.",
+  "social",   3,     "immigration",    "UK",     "Increase border controls, deportations, and limit pathways to citizenship.",
+  "social",   4,     "transgender",    "UK",     "Make it easier to perform sex transition for transgender teenagers.",
+  "social",   5,     "transgender",    "UK",     "Keep current rules on sex transition for transgender teenagers, subject to strict medical approval.",
+  "social",   6,     "transgender",    "UK",     "Ban sex transition for transgender teenagers.",
+  "social",   7,     "abortion",       "UK",     "Extend the limit for abortion from 24 to 28 weeks pregnant, on request.",
+  "social",   8,     "abortion",       "UK",     "Keep the current limit for abortion at 24 weeks pregnant, with the required medical assessment.",
+  "social",   9,     "abortion",       "UK",     "Reduce the limit for abortion from 24 to 12 weeks pregnant, with the required medical assessment."
+) %>%
+  # within each issue the three codes are the left, center and right position
+  mutate(position = factor(c("left", "center", "right")[(code - 1) %% 3 + 1],
+                           levels = c("left", "center", "right")))
+
+df_candidates <- df_candidates %>%
+  mutate(
+    policy1_domain = if_else(policy_rotation == 2, "social", "economic"),
+    policy2_domain = if_else(policy_rotation == 2, "economic", "social"),
+    policy1_code   = if_else(policy_rotation == 2, P2, P1),
+    policy2_code   = if_else(policy_rotation == 2, P1, P2)
+  ) %>%
+  left_join(policy_text %>%
+              rename(policy1_domain = domain, policy1_code = code, policy1_issue = issue,
+                     policy1_position = position, policy1_text = text),
+            by = c("policy1_domain", "policy1_code", "country")) %>%
+  left_join(policy_text %>%
+              rename(policy2_domain = domain, policy2_code = code, policy2_issue = issue,
+                     policy2_position = position, policy2_text = text),
+            by = c("policy2_domain", "policy2_code", "country"))
+
+table(df_candidates$policy1_issue, df_candidates$policy1_position)
+```
+
+## 3.2 Climate and Valence Statements
+
+- Climate statements 1-6 are neutral. Statements 7-15 are the costly climate policies (C+)
+- Valence statements 1-7 are neutral. Statements 8-12 are negative (V-)
+- The item names are the same used for the respondent's own ratings of the statements (`cost_*` and `valence_*`)
+- NB: the wording of the C+ statements changed between waves. Wave 1 mentions the cost for the respondent, wave 2 mostly does not
+- The food statement says "Europe" in Germany and "the UK" in the UK. The delivery fee is in euros in Germany and in pounds in the UK
+  - NB: the labels of the wave 1 file show the fee in euros for the UK too. It is a label error, UK respondents saw pounds
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+climate_text <- tribble(
+  ~C, ~climate_item,           ~climate_domain, ~text_wave1, ~text_wave2,
+  1,  "control",                "control",
+  "Attended administrative meetings of the national climate commission.",
+  "Attended administrative meetings of the national climate commission.",
+  2,  "control",                "control",
+  "Served on a committee reviewing climate-related amendments.",
+  "Served on a committee reviewing climate-related amendments.",
+  3,  "control",                "control",
+  "Took part in routine meetings related to existing international climate agreements.",
+  "Took part in routine meetings related to existing international climate agreements.",
+  4,  "control",                "control",
+  "Contributed to internal party notes on negotiation procedures for climate discussions.",
+  "Contributed to internal party notes on negotiation procedures for climate discussions.",
+  5,  "control",                "control",
+  "Participated in a parliamentary working group related to current climate policy.",
+  "Participated in a parliamentary working group related to current climate policy.",
+  6,  "control",                "control",
+  "Joined stakeholder consultations about routine legislative protocol on climate.",
+  "Joined stakeholder consultations about routine legislative protocol on climate.",
+  7,  "monetary_fuel",          "monetary",
+  "Increase taxes on fuel for cars and home heating, resulting in higher energy bills and transportation costs.",
+  "Increase taxes on fuel for cars and home heating to reduce carbon emissions.",
+  8,  "monetary_food",          "monetary",
+  "Increase taxes on food imported from outside Europe, increasing everyday food expenses.",
+  "Increase taxes on food imported from outside Europe, to reduce carbon emissions linked to shipping.",
+  9,  "monetary_delivery",      "monetary",
+  "Add a €0.10 fee to each package and letter delivery to encourage more efficient, bundled shipping.",
+  "Add a €0.10 fee to each package and letter delivery to encourage bundled and less polluting shipping.",
+  10, "community_factories",    "community",
+  "Phase out outdated factories in your local area that cause pollution, even if this results in job losses in some towns.",
+  "Phase out factories in your local area that cause pollution.",
+  11, "community_facilities",   "community",
+  "Ban the construction of polluting industrial and commercial facilities in your local area, even if this slows down local growth.",
+  "Ban the construction of industrial and commercial facilities in your local area to reduce carbon emissions.",
+  12, "behavioural_speed",      "behavioural",
+  "Lower speed limits on all roads to cut carbon emissions, significantly increasing commute times.",
+  "Lower speed limits on all roads to cut carbon emissions.",
+  13, "behavioural_appliances", "behavioural",
+  "Ban the use of energy-intensive household appliances (like washing machines and dishwashers) during peak hours, requiring sacrifices in comfort and convenience.",
+  "Ban the use of energy-intensive household appliances (like washing machines and dishwashers) during peak hours, to reduce carbon emissions.",
+  14, "cultural_menus",         "cultural",
+  "Make vegetarian-only menus mandatory in schools and workplace canteens to shift away from polluting meat-based diets.",
+  "Make vegetarian-only menus mandatory in schools and workplace canteens to shift away from polluting meat-based diets.",
+  15, "cultural_homes",         "cultural",
+  "Ban the construction of single-family homes to reduce land use, limiting the possibility of living in a detached house with a garden.",
+  "Ban the construction of single-family homes to reduce land use."
+)
+
+valence_text <- tribble(
+  ~V, ~valence_item,          ~valence_domain, ~valence_text,
+  1,  "control",              "control",       "Attended a meeting on administrative procedures.",
+  2,  "control",              "control",       "Participated in a review of guidelines for public programs.",
+  3,  "control",              "control",       "Took part in discussions about reporting requirements.",
+  4,  "control",              "control",       "Joined a session on documentation practices.",
+  5,  "control",              "control",       "Contributed to a review of program criteria.",
+  6,  "control",              "control",       "Attended a discussion on policy implementation guidelines.",
+  7,  "control",              "control",       "Participated in a meeting about recordkeeping procedures.",
+  8,  "crime",                "crime",         "Crime increased by 5% while mayor.",
+  9,  "unemployment",         "unemployment",  "Unemployment increased by 5% while mayor.",
+  10, "corruption_gifts",     "corruption",    "Came under scrutiny for failing to disclose expensive gifts from wealthy supporters.",
+  11, "corruption_hiring",    "corruption",    "Came under scrutiny for favoring relatives in public-sector hiring.",
+  12, "corruption_contracts", "corruption",    "Came under scrutiny for awarding public contracts to politically connected firms."
+)
+
+df_candidates <- df_candidates %>%
+  left_join(climate_text, by = "C") %>%
+  left_join(valence_text, by = "V") %>%
+  mutate(
+    climate_text = if_else(wave == 1, text_wave1, text_wave2),
+    # the UK version of the food statement
+    climate_text = if_else(country == "UK", str_replace(climate_text, "outside Europe", "outside the UK"), climate_text),
+    # the UK version of the delivery fee is in pounds
+    climate_text = if_else(country == "UK", str_replace(climate_text, "€0.10", "£0.10 (10p)"), climate_text),
+    cplus  = as.integer(C > 6),
+    vminus = as.integer(V > 7)
+  ) %>%
+  select(-text_wave1, -text_wave2)
+
+table(df_candidates$climate_item, df_candidates$wave)
+```
+
+## 3.3 Party
+
+- Half of the respondents see no party label in any of the tasks (code 0)
+- The party codes 1-7 mean different parties in the two countries
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+party_text <- tribble(
+  ~country, ~party_code, ~party_text,
+  "DE",     0,           "hidden",
+  "DE",     1,           "CDU/CSU",
+  "DE",     2,           "SPD",
+  "DE",     3,           "Greens",
+  "DE",     4,           "FDP",
+  "DE",     5,           "AfD",
+  "DE",     6,           "Die Linke",
+  "DE",     7,           "BSW",
+  "UK",     0,           "hidden",
+  "UK",     1,           "Reform UK",
+  "UK",     2,           "Green Party",
+  "UK",     3,           "Labour Party",
+  "UK",     4,           "Liberal Democrats",
+  "UK",     5,           "Conservative Party",
+  "UK",     6,           "Scottish National Party",
+  "UK",     7,           "Plaid Cymru"
+)
+
+df_candidates <- df_candidates %>%
+  left_join(party_text, by = c("country", "party_code"))
+
+table(df_candidates$party_text, df_candidates$country)
+```
+
+# 4. Preserve Left-Right Presentation
+
+## 4.1 Check for Behavioral Bias
+
+- Left candidate slightly more likely to be selected
+- The side of the screen is kept in the final data (`cc_c1_screen_side`, `choice_screen_raw`)
+
+```{r, warning=FALSE}
+# share choosing the candidate on the left. Should be close to .5
+df_candidates %>%
+  filter(screen_side == 1) %>%
+  group_by(cohort) %>%
+  summarise(left_chosen = mean(choice_screen == 1))
+```
+
+# 5. Standardize C+ to Candidate 1
+
+## 5.1 Decide Who Is Candidate 1
+
+- When a task has a C+ candidate, that candidate is Candidate 1
+- A task without C+ is always the other appearance of a scenario that has C+. Candidate 1 is the candidate who holds C+ there
+  - E.g. scenario 3 has no C+ in set 1 and candidate B holds C+ in set 2. Candidate B is Candidate 1 in both tasks
+- NB: in wave 1 a few tasks without C+ have two candidates that cannot be told apart (43 tasks). Candidate 1 is picked at random there
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+# the candidate who holds C+ in the other appearance of the scenario
+df_cplus_other <- df_candidates %>%
+  filter(cplus == 1) %>%
+  transmute(respondent_id, scenario,
+            true_set = 3 - true_set,
+            cplus_uid_other = candidate_uid)
+
+# one coin per wave 1 task, used only when the two candidates cannot be told apart
+set.seed(42)
+df_coin <- df_candidates %>%
+  filter(wave == 1) %>%
+  distinct(respondent_id, true_set, scenario) %>%
+  arrange(respondent_id, true_set, scenario) %>%
+  mutate(coin = sample(1:2, n(), replace = TRUE))
+
+df_candidates <- df_candidates %>%
+  left_join(df_cplus_other, by = c("respondent_id", "scenario", "true_set")) %>%
+  left_join(df_coin, by = c("respondent_id", "scenario", "true_set")) %>%
+  group_by(respondent_id, true_set, scenario) %>%
+  mutate(cc_cplus = max(cplus)) %>%
+  ungroup() %>%
+  mutate(candidate_no = case_when(
+    cc_cplus == 1 & cplus == 1       ~ 1L,   # holds C+ in this task
+    cc_cplus == 1                    ~ 2L,
+    candidate_uid == cplus_uid_other ~ 1L,   # holds C+ in the other appearance
+    !is.na(cplus_uid_other)          ~ 2L,
+    candidate == coin                ~ 1L,   # cannot be told apart
+    TRUE                             ~ 2L
+  ))
+```
+
+## 5.2 Move Candidate 1 and Candidate 2 on the Same Row
+
+- Pivot wider to include Candidate 1 and Candidate 2 on the same row
+- Each respondent has 24 rows, one per task
+- All the attributes and the answers of a candidate move together
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+choice_data <- df_candidates %>%
+  pivot_wider(
+    id_cols = c(respondent_id, person_id, wave, cohort, country, region_design, version_design,
+                true_set, scenario, chronological_task, choice_screen, turnout, page_seconds,
+                policy1_issue, policy2_issue, policy1_domain, policy2_domain, cc_cplus),
+    names_from = candidate_no,
+    values_from = c(screen_side, candidate_uid, feeling, env_support, corrupt,
+                    party_code, party_text, policy1_position, policy2_position,
+                    policy1_text, policy2_text, climate_text, valence_text,
+                    vminus, climate_item, climate_domain, valence_item, valence_domain),
+    names_glue = "cc_c{candidate_no}_{.value}"
+  ) %>%
+  rename(cc_policy1_issue = policy1_issue, cc_policy2_issue = policy2_issue,
+         cc_policy1_domain = policy1_domain, cc_policy2_domain = policy2_domain,
+         choice_screen_raw = choice_screen)
+
+cat("Trade-off dataset dimensions:", nrow(choice_data), "rows,", ncol(choice_data), "variables\n")
+```
+
+## 5.3 Recode Vote Choice
+
+- Vote choice: 1 means the respondent voted for Candidate 1, 0 for Candidate 2
+
+```{r, warning=FALSE}
+choice_data <- choice_data %>%
+  mutate(cc_vote_1 = as.integer(choice_screen_raw == cc_c1_screen_side))
+
+# share voting for the C+ candidate
+choice_data %>%
+  filter(cc_cplus == 1) %>%
+  group_by(cohort) %>%
+  summarise(cplus_chosen = mean(cc_vote_1))
+```
+
+# 6. Create Climate and Valence Treatment Indicators
+
+- `cc_cplus`: 1 when Candidate 1 holds a costly climate policy, 0 when both candidates have a neutral statement
+- `cc_vminus`: 1 when Candidate 1 has the negative valence statement, -1 when Candidate 2 has it, 0 when none
+- `cc_climate_item` and `cc_climate_domain` describe the C+ statement, `cc_valence_item` and `cc_valence_domain` the negative one. `control` when there is none
+- NB: in wave 1 the negative statement is never on the opponent of the C+ candidate
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+choice_data <- choice_data %>%
+  mutate(
+    cc_vminus         = cc_c1_vminus - cc_c2_vminus,
+    cc_climate_item   = factor(cc_c1_climate_item, levels = unique(climate_text$climate_item)),
+    cc_climate_domain = factor(cc_c1_climate_domain, levels = unique(climate_text$climate_domain)),
+    cc_valence_item   = factor(if_else(cc_vminus == -1, cc_c2_valence_item, cc_c1_valence_item),
+                               levels = unique(valence_text$valence_item)),
+    cc_valence_domain = factor(if_else(cc_vminus == -1, cc_c2_valence_domain, cc_c1_valence_domain),
+                               levels = unique(valence_text$valence_domain)),
+    cc_c1_screen_side = factor(cc_c1_screen_side, levels = 1:2, labels = c("left", "right"))
+  )
+
+table(choice_data$cc_cplus, choice_data$cc_vminus, choice_data$wave)
+```
+
+# 7. Add Study Structure Variables
+
+`pair_id` links the two appearances of a scenario. `transition` says what happens to C+ between set 1 and set 2.
+
+- `activation`: no C+ in set 1, C+ in set 2
+- `removal`: C+ in set 1, no C+ in set 2
+- `treated_stay`: the same candidate holds C+ in both sets
+- `transfer`: the other candidate holds C+ in set 2. Wave 2 only
+- `treated_twice_ambiguous`: C+ in both sets but the two candidates cannot be told apart. Wave 1 only
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+choice_data <- choice_data %>%
+  mutate(pair_id = paste0(respondent_id, ":pair:", scenario))
+
+df_pairs <- choice_data %>%
+  mutate(cplus_uid = if_else(cc_cplus == 1, cc_c1_candidate_uid, NA_real_)) %>%
+  select(pair_id, true_set, cc_cplus, cplus_uid) %>%
+  pivot_wider(names_from = true_set, values_from = c(cc_cplus, cplus_uid), names_glue = "{.value}_set{true_set}") %>%
+  mutate(transition = case_when(
+    cc_cplus_set1 == 0 & cc_cplus_set2 == 1 ~ "activation",
+    cc_cplus_set1 == 1 & cc_cplus_set2 == 0 ~ "removal",
+    cplus_uid_set1 == cplus_uid_set2        ~ "treated_stay",
+    cplus_uid_set1 != cplus_uid_set2        ~ "transfer",
+    TRUE                                    ~ "treated_twice_ambiguous"
+  ))
+
+choice_data <- choice_data %>%
+  left_join(df_pairs %>% select(pair_id, transition), by = "pair_id")
+
+table(choice_data$transition, choice_data$wave) / 2
+```
+
+# 8. Save Final Dataset
+
+## 8.1 Final Variable List
+
+```{r, echo=T, include=T, warning=FALSE, cache = FALSE}
+choice_data <- choice_data %>%
+  select(
+    # ids and design
+    respondent_id, person_id, wave, cohort, country, region_design, version_design,
+    true_set, pair_id, transition, chronological_task,
+    # outcomes
+    cc_c1_screen_side, cc_vote_1, choice_screen_raw, cc_c1_feeling, cc_c2_feeling, turnout,
+    cc_c1_env_support, cc_c2_env_support, cc_c1_corrupt, cc_c2_corrupt, page_seconds,
+    # what was shown
+    cc_policy1_issue, cc_policy2_issue, cc_policy1_domain, cc_policy2_domain,
+    cc_c1_policy1_position, cc_c2_policy1_position, cc_c1_policy2_position, cc_c2_policy2_position,
+    cc_c1_party_text, cc_c2_party_text,
+    cc_c1_policy1_text, cc_c2_policy1_text, cc_c1_policy2_text, cc_c2_policy2_text,
+    cc_c1_climate_text, cc_c2_climate_text, cc_c1_valence_text, cc_c2_valence_text,
+    # treatment
+    cc_cplus, cc_climate_item, cc_vminus, cc_valence_item, cc_climate_domain, cc_valence_domain,
+    # party codes, needed to match the respondent's party ratings
+    cc_c1_party_code, cc_c2_party_code
+  ) %>%
+  arrange(respondent_id, chronological_task)
+
+saveRDS(choice_data, file = file.path(gc_final_dir, "choice_data.rds"))
+
+cat("Final dataset saved:\n")
+cat("  - Observations:", nrow(choice_data), "\n")
+cat("  - Variables:", ncol(choice_data), "\n")
+cat("  - Unique respondents:", n_distinct(choice_data$respondent_id), "\n")
+names(choice_data)
+```

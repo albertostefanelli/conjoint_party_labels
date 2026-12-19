@@ -1,0 +1,965 @@
+---
+title: "Green Costs, Germany and UK (2026): Import Respondent-Level Covariates and Merge with Choice Data"
+author: "Alberto Stefanelli / Théodore Tallent"
+date: "Last Updated: `r format(Sys.time(), '%d %B, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    df_print: paged
+    code_folding: show
+---
+
+<style>
+table { border-collapse: collapse; }
+table th, table td { border: 1px solid #999 !important; }
+</style>
+
+# Overview
+
+This script imports the respondent-level survey items of both waves and merges them with the
+conjoint choice data produced by `02_choices.Rmd`. The output are three files:
+`respondents.rds` (one row per interview), `choices.rds` (one row per task) and `merged.rds`
+(the task rows with the respondent variables attached). Each is also saved as csv.
+
+Prerequisite: run `02_choices.Rmd` first to generate `choice_data.rds`.
+
+Key processing steps:
+
+1. Load raw data and choice data
+2. Fix and harmonize basic variables (ids, demographics)
+3. Build respondent-level policy preference variables (ratings, rankings, ideal, shape)
+4. Match policy preferences to each experimental scenario slot
+5. Match party preference variables to each scenario
+6. Add the other batteries, attention checks, exclusion flags and survey weights
+7. Compute Candidate 1 − Candidate 2 difference variables
+8. Compute the design weights for pooling the two waves
+9. Save `respondents.rds`, `choices.rds` and `merged.rds`
+
+```{r setup, include=FALSE}
+rm(list = ls(all = TRUE))
+
+library(here)
+here::i_am("script/data_preparation/01_respondents.Rmd")
+library(haven)
+library(dplyr)
+library(tidyr)
+library(survey)
+
+gc_wave1_file <- here("data", "green_costs", "wave1", "respondents", "final", "260427_second_analysis.sav")
+gc_wave2_file <- here("data", "green_costs", "wave2", "intermediate", "int_4", "combined_long_full - 20261020 v4.sav")
+gc_final_dir <- here("data", "green_costs", "final")
+
+options(scipen = 999)
+```
+
+# 1. Load Raw Data
+
+Loads the two raw SPSS files and the choice data produced by `02_choices.Rmd`.
+
+- The wave 2 file repeats the respondent's answers on each of the 48 candidate rows. Keep one row per completed interview (`status` 3)
+- NB: for the recontact sample the wave 2 file carries the wave 1 answers of the respondent. None of these questions was asked again
+
+```{r load-data}
+df_w2 <- read_sav(gc_wave2_file,
+                  col_select = c(record, SAMPLE_TYPE, IDENTIFIANT, COUNTRY, status, qtime, Invisible_trapr1,
+                                 Q8_1, Q8_2, Q8_4_UK, Q8_5_DE, Q8_5_UK, Q8_6_DE, Q8_6_UK,
+                                 NUTS1, RECODE_REGION_UK, Recode_Agglo_DE,
+                                 matches("^Q1_1_.*_[LCR]$"), matches("^Q4_1_(DE|UK)r[1-7]$"),
+                                 matches("^VOTE_(DE|UK)"), matches("^Q2_[1-4]Q2_"),
+                                 matches("^Q1_2(vplus|bisvminus)_"), matches("^Q3_[24]_[1-3]Q3_"),
+                                 Q5_1, Q5_2, matches("^Q6r[1-8]$"), matches("^Q9_1r[1-5]$"))) %>%
+  zap_labels() %>%
+  filter(status == 3) %>%
+  distinct(SAMPLE_TYPE, record, .keep_all = TRUE)
+
+# same variables from the wave 1 file
+df_w1 <- read_sav(gc_wave1_file) %>%
+  zap_labels() %>%
+  select(any_of(names(df_w2)))
+
+choice_data <- readRDS(file.path(gc_final_dir, "choice_data.rds"))
+
+cat("Wave 1:", nrow(df_w1), "respondents\n")
+cat("Wave 2:", nrow(df_w2), "completed interviews\n")
+cat("Choice data:", nrow(choice_data), "rows,",
+    n_distinct(choice_data$respondent_id), "unique respondents\n")
+```
+
+# 2. Fix and Harmonize Data
+
+## 2.1 Respondent ID, Wave and Country
+
+- `respondent_id` identifies one interview, `person_id` one person. A recontacted respondent has two interviews and one `person_id`
+- `IDENTIFIANT` is the wave 1 record of a recontacted respondent
+
+```{r fix-harmonize}
+df_w1 <- df_w1 %>%
+  mutate(
+    respondent_id = paste0("wave1:", record),
+    person_id     = paste0("baseline:", record),
+    wave          = 1L,
+    cohort        = "wave1"
+  )
+
+df_w2 <- df_w2 %>%
+  mutate(
+    respondent_id = paste0("wave2:", SAMPLE_TYPE, ":", record),
+    person_id     = if_else(SAMPLE_TYPE == 2, paste0("baseline:", IDENTIFIANT), paste0("fresh:", record)),
+    wave          = 2L,
+    cohort        = if_else(SAMPLE_TYPE == 1, "fresh", "recontact")
+  )
+
+base <- bind_rows(df_w1, df_w2) %>%
+  mutate(country = if_else(COUNTRY == 2, "DE", "UK"))
+
+table(base$cohort, base$country)
+```
+
+## 2.2 Demographics
+
+- The original answers keep the suffix `_raw`
+- `*_quotas` are the groups used by the vendor for the quotas and by the survey weights (Section 6.4)
+- `education_isced` is our own grouping: low is ISCED 0-2, medium ISCED 3-4, high ISCED 5-8
+- Income is monthly net personal income in 14 bands. Code 14 is "prefer not to answer"
+  - `income_ppp_usd` is the midpoint of the band in PPP-adjusted US dollars (World Bank 2025 factor for household consumption: 0.718883 euros and 0.701529 pounds per dollar). The open top band is valued at 12,500
+- Settlement size is self-reported in the UK and comes from the municipality in Germany, so there is one variable per country
+
+```{r demographics}
+# midpoint of the income bands 0-13 in local currency
+income_midpoint <- c(0, 250, 625.5, 875.5, 1125.5, 1375.5, 1625.5, 1875.5, 2250.5, 2750.5, 3500.5, 4500.5, 7500.5, 12500)
+
+base <- base %>%
+  mutate(
+    age_raw          = Q8_2,
+    age_quotas       = cut(Q8_2, breaks = c(18, 30, 40, 50, 60, 70, 76), right = FALSE,
+                           labels = c("18 - 29 years", "30 - 39 years", "40 - 49 years",
+                                      "50 - 59 years", "60 - 69 years", "70 - 75 years")),
+    gender_raw       = factor(Q8_1, levels = 1:4, labels = c("Male", "Female", "Other", "Prefer not to answer")),
+    # the quotas only have male and female
+    gender_quotas    = factor(Q8_1, levels = 1:2, labels = c("Male", "Female")),
+    education_de_raw = Q8_6_DE,
+    education_uk_raw = Q8_6_UK,
+    education_isced  = case_when(
+      country == "DE" & Q8_6_DE %in% c(1, 2, 4) ~ "Low",
+      country == "DE" & Q8_6_DE %in% c(3, 5:8)  ~ "Medium",
+      country == "DE" & Q8_6_DE %in% 9:14       ~ "High",
+      country == "UK" & Q8_6_UK %in% 1:3        ~ "Low",
+      country == "UK" & Q8_6_UK %in% 4:9        ~ "Medium",
+      country == "UK" & Q8_6_UK %in% 10:13      ~ "High"
+    ),
+    education_isced  = factor(education_isced, levels = c("Low", "Medium", "High")),
+    education_quotas = case_when(
+      country == "DE" & Q8_6_DE %in% 1:3   ~ "LOW",
+      country == "DE" & Q8_6_DE %in% 4:5   ~ "MEDIUM",
+      country == "DE" & Q8_6_DE %in% 6:14  ~ "HIGH",
+      country == "UK" & Q8_6_UK %in% 1:3   ~ "LOW",
+      country == "UK" & Q8_6_UK %in% 4:9   ~ "MEDIUM",
+      country == "UK" & Q8_6_UK %in% 10:13 ~ "HIGH"
+    ),
+    education_quotas = factor(education_quotas, levels = c("LOW", "MEDIUM", "HIGH")),
+    income_raw       = if_else(country == "DE", Q8_5_DE, Q8_5_UK),
+    income_raw       = if_else(income_raw == 14, NA_real_, income_raw),
+    income_ppp_usd   = income_midpoint[income_raw + 1] / if_else(country == "DE", 0.718883, 0.701529),
+    settlement_uk    = factor(Q8_4_UK, levels = c(1, 3, 4, 5),
+                              labels = c("rural", "small_city", "average_city", "big_city")),
+    settlement_de    = factor(Recode_Agglo_DE, levels = 1:5,
+                              labels = c("under_5k", "5k_20k", "20k_100k", "100k_500k", "over_500k"))
+  )
+
+table(base$education_isced, base$country, useNA = "ifany")
+```
+
+# 3. Policy Variables (Respondent-Level, Not Matched)
+
+## 3.1 Policy Ratings
+
+Respondents rate from 0 to 10 the left, center and right position of six issues.
+
+- `Q1_1_E1E1_L` is the rating of the left position on income taxes
+  - `E1E1` taxes, `E2E2` infrastructure, `E3E3` defense, `S1S1` immigration, `S2S2` transgender, `S3S3` abortion
+- The infrastructure and abortion statements differ by country, so they have a German and a UK field (`Q1_1_DE_E2E2_L`, `Q1_1_UK_E2E2_L`)
+
+```{r policy-ratings}
+df_pol_long <- base %>%
+  select(respondent_id, matches("^Q1_1_.*_[LCR]$")) %>%
+  pivot_longer(
+    cols = -respondent_id,
+    names_to = c("issue", "letter"),
+    # the country in the name of the German and UK fields is not needed
+    names_pattern = "Q1_1_(?:DE_|UK_)?(.+)_([LCR])",
+    values_to = "rating",
+    # drop the empty fields of the other country
+    values_drop_na = TRUE
+  ) %>%
+  mutate(
+    issue = case_when(
+      issue == "E1E1" ~ "taxes",
+      issue == "E2E2" ~ "infrastructure",
+      issue == "E3E3" ~ "defense",
+      issue == "S1S1" ~ "immigration",
+      issue == "S2S2" ~ "transgender",
+      issue == "S3S3" ~ "abortion"
+    ),
+    position = factor(case_when(
+      letter == "L" ~ "left",
+      letter == "C" ~ "center",
+      letter == "R" ~ "right"
+    ), levels = c("left", "center", "right"))
+  )
+
+df_pol_long %>%
+  group_by(issue, position) %>%
+  summarise(mean_rating = round(mean(rating), 2), .groups = "drop")
+```
+
+## 3.2 Policy Rankings and Ideal
+
+- Rank 1 is the position with the highest rating. Positions with the same rating share the rank (dense rank)
+- A position is ideal when its rank is 1, so a respondent can have more than one ideal position on an issue
+
+```{r policy-rankings}
+df_pol_long <- df_pol_long %>%
+  group_by(respondent_id, issue) %>%
+  mutate(rank  = dense_rank(-rating),
+         ideal = as.integer(rank == 1)) %>%
+  ungroup()
+```
+
+## 3.3 Policy Preference Shape
+
+Shape of the three ratings of an issue, with $a$, $b$, $c$ the rating of the left, center and right position.
+
+| Shape | Pattern |
+|---|---|
+| Acquiescent | $a=b=c>7$ |
+| Nay | $a=b=c<3$ |
+| Indifference | $a=b=c$, other |
+| Single-dipped | $b<a$ and $b<c$ |
+| Single-plateaued | $a=b>c$ or $b=c>a$ |
+| Soft monotonic | $a>b=c$ or $c>b=a$ |
+| Strict monotonic | all the other patterns |
+
+`spatial` says where the highest rating is (left, center, right, or more than one of them).
+
+```{r policy-shape}
+df_pol_shape <- df_pol_long %>%
+  select(respondent_id, issue, letter, rating) %>%
+  pivot_wider(names_from = letter, values_from = rating) %>%
+  mutate(
+    shape = case_when(
+      L == C & C == R & L > 7              ~ "acquiescent",
+      L == C & C == R & L < 3              ~ "nay",
+      L == C & C == R                      ~ "indifference",
+      C < L & C < R                        ~ "single_dipped",
+      (L == C & C > R) | (R == C & C > L)  ~ "single_plateaued",
+      (L > C & C == R) | (R > C & C == L)  ~ "soft_monotonic",
+      TRUE                                 ~ "strict_monotonic"
+    ),
+    spatial = case_when(
+      L == C & C == R ~ "left_center_right",
+      L == C & L > R  ~ "left_center",
+      L == R & L > C  ~ "left_right",
+      C == R & C > L  ~ "center_right",
+      L > C & L > R   ~ "left",
+      C > L & C > R   ~ "center",
+      R > L & R > C   ~ "right"
+    )
+  ) %>%
+  select(respondent_id, issue, shape, spatial)
+
+table(df_pol_shape$shape, df_pol_shape$issue)
+```
+
+## 3.4 Respondent-Level Policy Variables in Wide Format
+
+- `pol_{issue}_rating_{L|C|R}`, `pol_{issue}_rank_{L|C|R}`, `pol_{issue}_ideal_{L|C|R}`
+- `pol_{issue}_shape`, `pol_{issue}_spatial`
+
+```{r policy-wide}
+df_pol_wide <- df_pol_long %>%
+  pivot_wider(
+    id_cols = respondent_id,
+    names_from = c(issue, letter),
+    values_from = c(rating, rank, ideal),
+    names_glue = "pol_{issue}_{.value}_{letter}"
+  ) %>%
+  left_join(df_pol_shape %>%
+              pivot_wider(names_from = issue, values_from = c(shape, spatial), names_glue = "pol_{issue}_{.value}"),
+            by = "respondent_id")
+
+base <- base %>%
+  left_join(df_pol_wide, by = "respondent_id")
+```
+
+# 4. Policy Variables Matched to Experiment
+
+Each task shows two policy slots and each candidate takes a position in both. The respondent's own rating, rank, ideal
+and shape for that issue and position are attached to the four candidate-slot combinations.
+
+- E.g. `cc_c1_policy2_rating` is the respondent's rating of the position of Candidate 1 in the second slot
+
+```{r match-policy}
+df_policy_matched <- choice_data %>%
+  select(respondent_id, chronological_task, cc_policy1_issue, cc_policy2_issue,
+         matches("^cc_c[12]_policy[12]_position$")) %>%
+  # one row per candidate and slot
+  pivot_longer(
+    cols = matches("^cc_c[12]_policy[12]_position$"),
+    names_to = c("candidate", "slot"),
+    names_pattern = "cc_c([12])_policy([12])_position",
+    values_to = "position"
+  ) %>%
+  mutate(issue = if_else(slot == "1", cc_policy1_issue, cc_policy2_issue)) %>%
+  left_join(df_pol_long %>% select(respondent_id, issue, position, rating, rank, ideal),
+            by = c("respondent_id", "issue", "position")) %>%
+  left_join(df_pol_shape, by = c("respondent_id", "issue")) %>%
+  pivot_wider(
+    id_cols = c(respondent_id, chronological_task),
+    names_from = c(candidate, slot),
+    values_from = c(rating, rank, ideal, spatial, shape),
+    names_glue = "cc_c{candidate}_policy{slot}_{.value}"
+  )
+
+choice_data <- choice_data %>%
+  left_join(df_policy_matched, by = c("respondent_id", "chronological_task"))
+
+data.frame(mean_rating = round(colMeans(choice_data %>% select(matches("^cc_c[12]_policy[12]_rating$"))), 2))
+```
+
+# 5. Party Variables Matched to Experiment
+
+## 5.1 Party Ratings, Rankings and Ideal Party
+
+- `Q4_1_DEr1`-`Q4_1_DEr7` and `Q4_1_UKr1`-`Q4_1_UKr7` are the 0-10 ratings of the parties, in the order of the party codes of the experiment
+  - the Scottish National Party and Plaid Cymru are rated only in Scotland and in Wales
+- Rank and ideal party are computed as for the policies
+
+```{r party-ratings}
+df_party_long <- base %>%
+  select(respondent_id, matches("^Q4_1_(DE|UK)r[1-7]$")) %>%
+  pivot_longer(
+    cols = -respondent_id,
+    names_to = "party_code",
+    names_pattern = "Q4_1_(?:DE|UK)r([1-7])",
+    values_to = "party_rating",
+    values_drop_na = TRUE
+  ) %>%
+  mutate(party_code = as.numeric(party_code)) %>%
+  group_by(respondent_id) %>%
+  mutate(party_rank  = dense_rank(-party_rating),
+         party_ideal = as.integer(party_rank == 1)) %>%
+  ungroup()
+```
+
+## 5.2 Vote Future Party
+
+- `VOTE_DE` and `VOTE_UK`: party the respondent would vote for (1-7), 8 would not vote, 9 don't know
+  - who answers don't know is asked which party they would choose if they had to (`VOTE_DE_9`, `VOTE_UK_9`)
+- `vote_intention` uses the follow-up answer for the don't knows. `turnout_intention` keeps the first answer
+- NB: the UK vote question lists the parties in a different order than the experiment
+
+```{r vote-future}
+vote_text <- tribble(
+  ~country, ~vote_code, ~vote_intention,           ~vote_party_code,
+  "DE",     1,          "CDU/CSU",                 1,
+  "DE",     2,          "SPD",                     2,
+  "DE",     3,          "Greens",                  3,
+  "DE",     4,          "FDP",                     4,
+  "DE",     5,          "AfD",                     5,
+  "DE",     6,          "Die Linke",               6,
+  "DE",     7,          "BSW",                     7,
+  "DE",     8,          "would_not_vote",          NA,
+  "UK",     1,          "Conservative Party",      5,
+  "UK",     2,          "Labour Party",            3,
+  "UK",     3,          "Liberal Democrats",       4,
+  "UK",     4,          "Reform UK",               1,
+  "UK",     5,          "Green Party",             2,
+  "UK",     6,          "Scottish National Party", 6,
+  "UK",     7,          "Plaid Cymru",             7,
+  "UK",     8,          "would_not_vote",          NA
+)
+
+base <- base %>%
+  mutate(
+    vote_first        = if_else(country == "DE", VOTE_DE, VOTE_UK),
+    vote_follow_up    = if_else(country == "DE", VOTE_DE_9, VOTE_UK_9),
+    vote_code         = if_else(vote_first == 9, vote_follow_up, vote_first),
+    turnout_intention = factor(case_when(
+      vote_first %in% 1:7 ~ "would_vote",
+      vote_first == 8     ~ "would_not_vote",
+      vote_first == 9     ~ "dont_know"
+    ), levels = c("would_vote", "would_not_vote", "dont_know"))
+  ) %>%
+  left_join(vote_text, by = c("country", "vote_code")) %>%
+  mutate(vote_intention = factor(vote_intention,
+                                 levels = c("CDU/CSU", "SPD", "Greens", "FDP", "AfD", "Die Linke", "BSW",
+                                            "Reform UK", "Green Party", "Labour Party", "Liberal Democrats",
+                                            "Conservative Party", "Scottish National Party", "Plaid Cymru",
+                                            "would_not_vote")))
+
+# 1 if the party is the one the respondent would vote for. Missing if the respondent would not vote
+df_party_long <- df_party_long %>%
+  left_join(base %>% select(respondent_id, vote_party_code), by = "respondent_id") %>%
+  mutate(party_future = as.integer(party_code == vote_party_code)) %>%
+  select(-vote_party_code)
+
+table(base$vote_intention, base$country)
+```
+
+## 5.3 Match to the Party of Each Candidate
+
+Candidates without a party label (code 0) get no match.
+
+```{r match-party}
+choice_data <- choice_data %>%
+  left_join(df_party_long %>%
+              rename(cc_c1_party_code   = party_code,
+                     cc_c1_party_rating = party_rating,
+                     cc_c1_party_rank   = party_rank,
+                     cc_c1_party_ideal  = party_ideal,
+                     cc_c1_party_future = party_future),
+            by = c("respondent_id", "cc_c1_party_code")) %>%
+  left_join(df_party_long %>%
+              rename(cc_c2_party_code   = party_code,
+                     cc_c2_party_rating = party_rating,
+                     cc_c2_party_rank   = party_rank,
+                     cc_c2_party_ideal  = party_ideal,
+                     cc_c2_party_future = party_future),
+            by = c("respondent_id", "cc_c2_party_code"))
+
+data.frame(mean_party_rating = round(colMeans(choice_data %>% select(cc_c1_party_rating, cc_c2_party_rating), na.rm = TRUE), 2))
+```
+
+# 6. Additional Variables
+
+## 6.1 Climate, Valence and Political Attitudes
+
+- `cost_*`: how negative the effect of each climate policy would be for the respondent (1-10). Same items as the C+ statements, plus one extra per domain
+- `valence_*`: evaluation of the valence statements (0-10). Each respondent rates 3 of the 7 neutral statements and all the negative ones
+- `party_rating_*`: the party ratings of Section 5 with the name of the party
+- `pop_*` (populism) and `local_*` (local attachment and grievance) are each asked to a random half of the respondents
+
+```{r attitudes}
+base <- base %>%
+  rename(
+    # perceived cost of the climate policies
+    cost_monetary_fuel           = Q2_1Q2_1_1,
+    cost_monetary_food           = Q2_1Q2_1_2,
+    cost_monetary_delivery       = Q2_1Q2_1_3,
+    cost_community_factories     = Q2_2Q2_2_1,
+    cost_community_facilities    = Q2_2Q2_2_2,
+    cost_community_trees         = Q2_2Q2_2_3,
+    cost_behavioural_speed       = Q2_3Q2_3_1,
+    cost_behavioural_appliances  = Q2_3Q2_3_2,
+    cost_behavioural_shower      = Q2_3Q2_3_3,
+    cost_cultural_menus          = Q2_4Q2_4_1,
+    cost_cultural_homes          = Q2_4Q2_4_2,
+    cost_cultural_woodfires      = Q2_4Q2_4_3,
+    # evaluation of the valence statements
+    valence_control_1            = Q1_2vplus_1,
+    valence_control_2            = Q1_2vplus_2,
+    valence_control_3            = Q1_2vplus_3,
+    valence_control_4            = Q1_2vplus_4,
+    valence_control_5            = Q1_2vplus_5,
+    valence_control_6            = Q1_2vplus_6,
+    valence_control_7            = Q1_2vplus_7,
+    valence_crime                = Q1_2bisvminus_right_1,
+    valence_unemployment         = Q1_2bisvminus_left_1,
+    valence_corruption_gifts     = Q1_2bisvminus_corr_1,
+    valence_corruption_hiring    = Q1_2bisvminus_corr_2,
+    valence_corruption_contracts = Q1_2bisvminus_corr_3,
+    # climate attitudes
+    climate_concern              = Q5_1,
+    # party ratings
+    party_rating_cdu_csu         = Q4_1_DEr1,
+    party_rating_spd             = Q4_1_DEr2,
+    party_rating_greens_de       = Q4_1_DEr3,
+    party_rating_fdp             = Q4_1_DEr4,
+    party_rating_afd             = Q4_1_DEr5,
+    party_rating_linke           = Q4_1_DEr6,
+    party_rating_bsw             = Q4_1_DEr7,
+    party_rating_reform          = Q4_1_UKr1,
+    party_rating_greens_uk       = Q4_1_UKr2,
+    party_rating_labour          = Q4_1_UKr3,
+    party_rating_libdem          = Q4_1_UKr4,
+    party_rating_conservative    = Q4_1_UKr5,
+    party_rating_snp             = Q4_1_UKr6,
+    party_rating_plaid           = Q4_1_UKr7,
+    # populism
+    pop_antielite_interests      = Q3_2_1Q3_2_1,
+    pop_antielite_dishonest      = Q3_2_1Q3_2_2,
+    pop_people_will              = Q3_2_2Q3_2_3,
+    pop_people_citizen           = Q3_2_2Q3_2_4,
+    pop_manichean_compromise     = Q3_2_3Q3_2_5,
+    pop_manichean_good_evil      = Q3_2_3Q3_2_6,
+    # local attachment and grievance
+    local_attachment             = Q3_4_1Q3_4_1,
+    local_grievance_unheard      = Q3_4_2Q3_4_2,
+    local_grievance_spending     = Q3_4_2Q3_4_3,
+    local_grievance_looked_down  = Q3_4_2Q3_4_4
+  ) %>%
+  mutate(climate_cause = factor(Q5_2, levels = 1:3, labels = c("human", "natural", "no_climate_change")))
+```
+
+## 6.2 Attention Checks
+
+- `attention_colors_pass`: the respondent is asked to select green and pink in a list of eight colors (`Q6`, options 3 and 5) and nothing else
+- `attention_interest_pass`: the respondent is asked to select the first and the last option of a question on political interest (`Q9_1`)
+  - NB: the German wave 1 questionnaire named the second option instead of the first. Both answers pass for the German wave 1 and recontact respondents
+
+```{r attention-checks}
+base <- base %>%
+  mutate(
+    attention_colors_pass   = Q6r1 == 0 & Q6r2 == 0 & Q6r3 == 3 & Q6r4 == 0 &
+                              Q6r5 == 5 & Q6r6 == 0 & Q6r7 == 0 & Q6r8 == 0,
+    attention_interest_pass = Q9_1r3 == 0 & Q9_1r4 == 0 & Q9_1r5 == 1 &
+                              ((Q9_1r1 == 1 & Q9_1r2 == 0) |
+                               (Q9_1r1 == 0 & Q9_1r2 == 1 & country == "DE" & cohort != "fresh"))
+  )
+
+base %>%
+  group_by(cohort, country) %>%
+  summarise(colors = round(mean(attention_colors_pass), 2),
+            interest = round(mean(attention_interest_pass), 2), .groups = "drop")
+```
+
+## 6.3 Exclusion Flags
+
+Eight flags, the same the vendor used in wave 2. `eligible_quality8` is TRUE when none of them is raised.
+
+- `flag_speeder_comp`: whole interview faster than a third of the median (446 seconds in Germany, 412 in the UK; 277 and 281 for the shorter recontact questionnaire)
+- `flag_speeder_conjoint`: the 24 tasks faster than 244.31 seconds in Germany and 222.17 in the UK
+- `flag_speeder_page`: median time per task below 7.8 seconds in Germany and 7 in the UK, leaving out the last task of each block
+- `flag_inconsistent_choice`: the chosen candidate has the lower feeling score in 13 or more tasks
+- `flag_rating_straightliner`: the same feeling score for all the 48 candidates
+- `flag_straightliner`: the candidate on the same side of the screen chosen in 19 or more tasks
+- `flag_invisible_trap`: an invisible question was answered
+- `flag_turnout_impossible`: a turnout answer above 10
+- NB: in wave 2 the vendor removed most of these respondents during the fieldwork, so nearly all the flagged interviews are in wave 1
+
+```{r exclusion-flags}
+df_task_quality <- choice_data %>%
+  group_by(respondent_id) %>%
+  summarise(
+    conjoint_seconds   = sum(page_seconds),
+    page_median        = median(page_seconds[!chronological_task %in% c(12, 24)]),
+    lower_rated_chosen = sum(if_else(cc_vote_1 == 1, cc_c1_feeling < cc_c2_feeling, cc_c2_feeling < cc_c1_feeling)),
+    feeling_values     = n_distinct(c(cc_c1_feeling, cc_c2_feeling)),
+    same_side          = max(sum(choice_screen_raw == 1), sum(choice_screen_raw == 2)),
+    turnout_max        = max(turnout),
+    .groups = "drop"
+  )
+
+base <- base %>%
+  left_join(df_task_quality, by = "respondent_id") %>%
+  mutate(
+    flag_speeder_comp = as.integer(qtime < case_when(
+      cohort == "recontact" & country == "DE" ~ 277,
+      cohort == "recontact" & country == "UK" ~ 281,
+      country == "DE"                         ~ 446,
+      country == "UK"                         ~ 412
+    )),
+    flag_speeder_conjoint     = as.integer(conjoint_seconds < if_else(country == "DE", 244.31, 222.17)),
+    flag_speeder_page         = as.integer(page_median < if_else(country == "DE", 7.8, 7)),
+    flag_inconsistent_choice  = as.integer(lower_rated_chosen >= 13),
+    flag_rating_straightliner = as.integer(feeling_values == 1),
+    flag_straightliner        = as.integer(same_side >= 19),
+    flag_invisible_trap       = as.integer(Invisible_trapr1 == 1),
+    flag_turnout_impossible   = as.integer(turnout_max > 10),
+    eligible_quality8         = flag_speeder_comp + flag_speeder_conjoint + flag_speeder_page +
+                                flag_inconsistent_choice + flag_rating_straightliner + flag_straightliner +
+                                flag_invisible_trap + flag_turnout_impossible == 0
+  )
+
+table(base$cohort, base$eligible_quality8)
+```
+
+## 6.4 Survey Weights
+
+The weights match the vendor's quota targets for gender, age, region and education within country (raking), on the
+interviews that pass the eight flags.
+
+- `w_survey_pooled_quality8`: the two waves together as one sample
+- `w_survey_w2_quality8`: wave 2 alone, fresh and recontact together
+- Each cohort keeps its observed share of the sample
+- Respondents who answered "Other" or "Prefer not to answer" to the gender question have no weight (7 interviews), the quotas only have male and female
+- The targets are the shares of the vendor's quota sheet, rescaled to sum to 1
+
+```{r quota-targets}
+quota_targets <- tribble(
+  ~country, ~dimension,  ~code, ~category,                  ~share,
+  "DE",     "gender",    NA,    "Female",                   49.86,
+  "DE",     "gender",    NA,    "Male",                     50.14,
+  "DE",     "age",       NA,    "18 - 29 years",            18.10,
+  "DE",     "age",       NA,    "30 - 39 years",            17.94,
+  "DE",     "age",       NA,    "40 - 49 years",            16.47,
+  "DE",     "age",       NA,    "50 - 59 years",            21.54,
+  "DE",     "age",       NA,    "60 - 69 years",            18.06,
+  "DE",     "age",       NA,    "70 - 75 years",            7.89,
+  "DE",     "region",    14,    "Baden-Württemberg",   13.39,
+  "DE",     "region",    13,    "Bayern",                   15.98,
+  "DE",     "region",    1,     "Berlin",                   4.47,
+  "DE",     "region",    2,     "Brandenburg",              3.00,
+  "DE",     "region",    8,     "Bremen",                   0.81,
+  "DE",     "region",    6,     "Hamburg",                  2.26,
+  "DE",     "region",    10,    "Hessen",                   7.59,
+  "DE",     "region",    4,     "Mecklenburg-Vorpommern",   1.93,
+  "DE",     "region",    5,     "Niedersachsen",            9.60,
+  "DE",     "region",    9,     "Nordrhein-Westfalen",      21.53,
+  "DE",     "region",    12,    "Rheinland-Pfalz",          4.96,
+  "DE",     "region",    15,    "Saarland",                 1.19,
+  "DE",     "region",    16,    "Sachsen",                  4.71,
+  "DE",     "region",    3,     "Sachsen-Anhalt",           2.57,
+  "DE",     "region",    7,     "Schleswig-Holstein",       3.48,
+  "DE",     "region",    11,    "Thüringen",           2.51,
+  "DE",     "education", NA,    "LOW",                      27.1,
+  "DE",     "education", NA,    "MEDIUM",                   30.8,
+  "DE",     "education", NA,    "HIGH",                     42.0,
+  "UK",     "gender",    NA,    "Female",                   50.43,
+  "UK",     "gender",    NA,    "Male",                     49.57,
+  "UK",     "age",       NA,    "18 - 29 years",            21.73,
+  "UK",     "age",       NA,    "30 - 39 years",            18.56,
+  "UK",     "age",       NA,    "40 - 49 years",            18.12,
+  "UK",     "age",       NA,    "50 - 59 years",            18.85,
+  "UK",     "age",       NA,    "60 - 69 years",            14.96,
+  "UK",     "age",       NA,    "70 - 75 years",            7.79,
+  "UK",     "region",    4,     "East Midlands",            7.24,
+  "UK",     "region",    6,     "East of England",          9.22,
+  "UK",     "region",    7,     "London",                   13.63,
+  "UK",     "region",    1,     "North East",               4.04,
+  "UK",     "region",    2,     "North West",               10.95,
+  "UK",     "region",    12,    "Northern Ireland",         2.78,
+  "UK",     "region",    11,    "Scotland",                 8.45,
+  "UK",     "region",    8,     "South East",               13.60,
+  "UK",     "region",    9,     "South West",               8.39,
+  "UK",     "region",    10,    "Wales",                    4.72,
+  "UK",     "region",    5,     "West Midlands",            8.75,
+  "UK",     "region",    3,     "Yorkshire and The Humber", 8.23,
+  "UK",     "education", NA,    "LOW",                      15,
+  "UK",     "education", NA,    "MEDIUM",                   35,
+  "UK",     "education", NA,    "HIGH",                     50
+) %>%
+  group_by(country, dimension) %>%
+  mutate(share = share / sum(share)) %>%
+  ungroup()
+
+# region of the quotas: NUTS1 in Germany, the UK regions in the UK
+region_names <- quota_targets %>%
+  filter(dimension == "region") %>%
+  select(country, region_code = code, region_quotas = category)
+
+base <- base %>%
+  mutate(region_code = if_else(country == "DE", NUTS1, RECODE_REGION_UK)) %>%
+  left_join(region_names, by = c("country", "region_code")) %>%
+  mutate(region_quotas = factor(region_quotas, levels = region_names$region_quotas))
+```
+
+```{r survey-weights}
+df_weights <- list()
+
+for (sample_name in c("pooled", "w2")) {
+  for (country_name in c("DE", "UK")) {
+
+    # interviews of this country and sample that pass the flags and have a quota group
+    df_sample <- base %>%
+      filter(eligible_quality8, !is.na(gender_quotas), country == country_name) %>%
+      filter(sample_name == "pooled" | wave == 2) %>%
+      select(respondent_id, cohort, gender_quotas, age_quotas, region_quotas, education_quotas) %>%
+      mutate(across(-respondent_id, ~ factor(as.character(.x))))
+
+    # target counts: the quota shares times the number of interviews
+    df_targets <- quota_targets %>%
+      filter(country == country_name) %>%
+      mutate(Freq = share * nrow(df_sample), category = factor(category))
+
+    df_raked <- rake(
+      design = svydesign(ids = ~1, weights = ~1, data = df_sample),
+      sample.margins = list(~gender_quotas, ~age_quotas, ~region_quotas, ~education_quotas, ~cohort),
+      population.margins = list(
+        df_targets %>% filter(dimension == "gender") %>% transmute(gender_quotas = droplevels(category), Freq),
+        df_targets %>% filter(dimension == "age") %>% transmute(age_quotas = droplevels(category), Freq),
+        df_targets %>% filter(dimension == "region") %>% transmute(region_quotas = droplevels(category), Freq),
+        df_targets %>% filter(dimension == "education") %>% transmute(education_quotas = droplevels(category), Freq),
+        # each cohort keeps its observed size
+        df_sample %>% count(cohort, name = "Freq")
+      ),
+      control = list(maxit = 1000, epsilon = 1e-10)
+    )
+
+    df_weights[[paste(sample_name, country_name)]] <- df_sample %>%
+      transmute(respondent_id, sample = sample_name, weight = weights(df_raked))
+  }
+}
+
+df_weights <- bind_rows(df_weights) %>%
+  pivot_wider(names_from = sample, values_from = weight, names_glue = "w_survey_{sample}_quality8")
+
+base <- base %>%
+  left_join(df_weights, by = "respondent_id")
+
+base %>%
+  group_by(cohort, country) %>%
+  summarise(n_weighted = sum(!is.na(w_survey_pooled_quality8)),
+            min = round(min(w_survey_pooled_quality8, na.rm = TRUE), 2),
+            max = round(max(w_survey_pooled_quality8, na.rm = TRUE), 2), .groups = "drop")
+```
+
+# 7. Difference Variables for Analysis
+
+## 7.1 Candidate 1 − Candidate 2
+
+- Ratings, ideal and future vote: Candidate 1 minus Candidate 2
+- Ranks: Candidate 2 minus Candidate 1, because a lower rank is better
+- Positive values always favor Candidate 1
+
+```{r difference-variables}
+choice_data <- choice_data %>%
+  mutate(
+    cc_policy1_rating = cc_c1_policy1_rating - cc_c2_policy1_rating,
+    cc_policy2_rating = cc_c1_policy2_rating - cc_c2_policy2_rating,
+    cc_policy1_rank   = cc_c2_policy1_rank - cc_c1_policy1_rank,
+    cc_policy2_rank   = cc_c2_policy2_rank - cc_c1_policy2_rank,
+    cc_policy1_ideal  = cc_c1_policy1_ideal - cc_c2_policy1_ideal,
+    cc_policy2_ideal  = cc_c1_policy2_ideal - cc_c2_policy2_ideal,
+    cc_party_rating   = cc_c1_party_rating - cc_c2_party_rating,
+    cc_party_rank     = cc_c2_party_rank - cc_c1_party_rank,
+    cc_party_ideal    = cc_c1_party_ideal - cc_c2_party_ideal,
+    cc_party_future   = cc_c1_party_future - cc_c2_party_future
+  )
+```
+
+## 7.2 Rating Difference Normalized by Issue
+
+Some issues have larger differences between positions than others. The issue gap is the difference between the highest
+and the second highest rating a respondent gives on an issue, averaged by country and issue. The two waves are pooled.
+
+- Computed on the interviews that pass the eight flags, each person once
+- Respondents who rate the three positions the same have no gap
+- `cc_policy{1,2}_rating_issue_norm` is the rating difference divided by the gap of the issue
+
+```{r issue-gap}
+df_issue_gap <- df_pol_long %>%
+  inner_join(base %>%
+               filter(eligible_quality8) %>%
+               select(respondent_id, person_id, country),
+             by = "respondent_id") %>%
+  # a recontacted respondent has the same ratings in both interviews
+  distinct(person_id, country, issue, letter, rating) %>%
+  group_by(person_id, country, issue) %>%
+  summarise(gap = max(rating) - sort(unique(rating), decreasing = TRUE)[2], .groups = "drop") %>%
+  group_by(country, issue) %>%
+  summarise(issue_gap = mean(gap, na.rm = TRUE), .groups = "drop")
+
+choice_data <- choice_data %>%
+  left_join(df_issue_gap %>% rename(cc_policy1_issue = issue, issue_gap1 = issue_gap),
+            by = c("country", "cc_policy1_issue")) %>%
+  left_join(df_issue_gap %>% rename(cc_policy2_issue = issue, issue_gap2 = issue_gap),
+            by = c("country", "cc_policy2_issue")) %>%
+  mutate(cc_policy1_rating_issue_norm = cc_policy1_rating / issue_gap1,
+         cc_policy2_rating_issue_norm = cc_policy2_rating / issue_gap2)
+
+df_issue_gap %>%
+  mutate(issue_gap = round(issue_gap, 2)) %>%
+  pivot_wider(names_from = country, values_from = issue_gap)
+```
+
+# 8. Design Weights for Pooling the Two Waves
+
+In wave 2 the negative valence statement (V-) is on Candidate 1, on Candidate 2 or on none with the same probability.
+In wave 1 it is never on Candidate 2. The design weights give the pooled data the wave 2 mix: a third each.
+
+- $r$ is the number of wave 1 interviews over the number of wave 2 interviews in the country, among those that pass the eight flags
+- Wave 1 tasks have weight 1. Wave 2 tasks have weight 1 with V- on Candidate 1, $1+r$ with no V- and $1+2r$ with V- on Candidate 2
+- All the weights are multiplied by $(1+r)/(1+2r)$ to keep their mean close to 1
+- NB: wave 2 alone needs no design weight. Never use these weights on one wave only
+
+## 8.1 Task Weights
+
+- `design_weight_pooled_valence` balances where V- is
+- `design_weight_pooled_order_valence` also balances which set is shown first. Wave 1 always shows set 1 first, so the wave 2 interviews that start with set 2 get the largest weight
+- `w_combined_pooled_valence_quality8` is the survey weight times the first design weight, with $r$ computed on the sum of the survey weights
+
+```{r design-weights}
+choice_data <- choice_data %>%
+  left_join(base %>% select(respondent_id, eligible_quality8, w_survey_pooled_quality8), by = "respondent_id") %>%
+  mutate(set1_first = (true_set == 1) == (chronological_task <= 12))
+
+# wave 1 over wave 2 interviews, by country
+df_r <- base %>%
+  filter(eligible_quality8) %>%
+  group_by(country) %>%
+  summarise(r        = sum(wave == 1) / sum(wave == 2),
+            r_survey = sum(w_survey_pooled_quality8[wave == 1], na.rm = TRUE) /
+                       sum(w_survey_pooled_quality8[wave == 2], na.rm = TRUE))
+df_r
+
+choice_data <- choice_data %>%
+  left_join(df_r, by = "country") %>%
+  mutate(
+    design_weight_pooled_valence = case_when(
+      !eligible_quality8 ~ NA_real_,
+      wave == 1          ~ 1,
+      cc_vminus == 1     ~ 1,
+      cc_vminus == 0     ~ 1 + r,
+      cc_vminus == -1    ~ 1 + 2 * r
+    ) * (1 + r) / (1 + 2 * r),
+    design_weight_pooled_order_valence = case_when(
+      !eligible_quality8 ~ NA_real_,
+      wave == 1          ~ 1,
+      !set1_first        ~ 1 + 4 * r,
+      cc_vminus == 1     ~ 1,
+      cc_vminus == 0     ~ 1 + 2 * r,
+      cc_vminus == -1    ~ 1 + 4 * r
+    ) * (1 + r) / (1 + 4 * r),
+    w_combined_pooled_valence_quality8 = w_survey_pooled_quality8 * case_when(
+      wave == 1          ~ 1,
+      cc_vminus == 1     ~ 1,
+      cc_vminus == 0     ~ 1 + r_survey,
+      cc_vminus == -1    ~ 1 + 2 * r_survey
+    ) * (1 + r_survey) / (1 + 2 * r_survey)
+  )
+
+# share of the weight by position of V-. Should be a third each
+choice_data %>%
+  filter(eligible_quality8) %>%
+  group_by(country, cc_cplus, cc_vminus) %>%
+  summarise(weight = sum(design_weight_pooled_valence), .groups = "drop_last") %>%
+  mutate(share = round(weight / sum(weight), 3)) %>%
+  select(-weight) %>%
+  pivot_wider(names_from = cc_vminus, values_from = share)
+```
+
+## 8.2 Pair Weight
+
+For models that compare the two appearances of a scenario. Same weight on both rows of the pair.
+
+- Uses the position of V- in the appearance with C+: on the C+ candidate, on the opponent or none
+- Activation and removal pairs get the weights of Section 8.1
+- Pairs with C+ on the same candidate in both sets (`treated_stay`) are four per interview in wave 1 and two on average in wave 2, so wave 2 counts double: $1+2r$ with no V- and $1+4r$ with V- on the opponent, times $(1+2r)/(1+4r)$
+- Transfers exist only in wave 2 and get $1+r$, times $(1+r)/(1+2r)$
+- The 21 pairs where the two candidates cannot be told apart (`treated_twice_ambiguous`) have no weight
+
+```{r pair-weight}
+# position of V- in the appearance with C+
+df_pair_valence <- choice_data %>%
+  filter(cc_cplus == 1) %>%
+  arrange(pair_id, true_set) %>%
+  distinct(pair_id, .keep_all = TRUE) %>%
+  select(pair_id, vminus_cplus = cc_vminus)
+
+choice_data <- choice_data %>%
+  left_join(df_pair_valence, by = "pair_id") %>%
+  mutate(
+    activation_removal = transition %in% c("activation", "removal"),
+    stay               = transition == "treated_stay",
+    c_pair             = (1 + r) / (1 + 2 * r),
+    c_stay             = (1 + 2 * r) / (1 + 4 * r),
+    pair_weight_pooled_valence = case_when(
+      !eligible_quality8                      ~ NA_real_,
+      activation_removal & wave == 1          ~ c_pair,
+      activation_removal & vminus_cplus == 1  ~ c_pair,
+      activation_removal & vminus_cplus == 0  ~ (1 + r) * c_pair,
+      activation_removal & vminus_cplus == -1 ~ (1 + 2 * r) * c_pair,
+      transition == "transfer"                ~ (1 + r) * c_pair,
+      stay & wave == 1                        ~ c_stay,
+      stay & vminus_cplus == 1                ~ c_stay,
+      stay & vminus_cplus == 0                ~ (1 + 2 * r) * c_stay,
+      stay & vminus_cplus == -1               ~ (1 + 4 * r) * c_stay
+    )
+  )
+
+choice_data %>%
+  filter(!is.na(pair_weight_pooled_valence)) %>%
+  group_by(transition, wave) %>%
+  summarise(pairs = n() / 2, mean_weight = round(mean(pair_weight_pooled_valence), 3), .groups = "drop")
+```
+
+# 9. Select Final Variables
+
+```{r select-final}
+respondents <- base %>%
+  select(
+    # ids
+    respondent_id, person_id, wave, cohort, country,
+    # demographics
+    age_raw, age_quotas, gender_raw, gender_quotas, education_de_raw, education_uk_raw,
+    education_isced, education_quotas, income_raw, income_ppp_usd, region_quotas,
+    settlement_uk, settlement_de,
+    # policy battery
+    matches("^pol_.*_rating_"), matches("^pol_.*_rank_"), matches("^pol_.*_ideal_"),
+    matches("^pol_.*_shape$"), matches("^pol_.*_spatial$"),
+    # climate, valence and political attitudes
+    starts_with("cost_"), starts_with("valence_"), climate_concern, climate_cause,
+    vote_intention, turnout_intention,
+    party_rating_cdu_csu, party_rating_spd, party_rating_greens_de, party_rating_fdp,
+    party_rating_afd, party_rating_linke, party_rating_bsw,
+    party_rating_reform, party_rating_greens_uk, party_rating_labour, party_rating_libdem,
+    party_rating_conservative, party_rating_snp, party_rating_plaid,
+    starts_with("pop_"), starts_with("local_"),
+    # exclusion flags and attention checks
+    eligible_quality8, starts_with("flag_"), attention_colors_pass, attention_interest_pass,
+    # survey weights
+    w_survey_pooled_quality8, w_survey_w2_quality8
+  )
+
+choices <- choice_data %>%
+  select(
+    # ids and design
+    respondent_id, person_id, wave, cohort, country, region_design, version_design,
+    true_set, pair_id, transition, chronological_task,
+    # outcomes
+    cc_c1_screen_side, cc_vote_1, choice_screen_raw, cc_c1_feeling, cc_c2_feeling, turnout,
+    cc_c1_env_support, cc_c2_env_support, cc_c1_corrupt, cc_c2_corrupt, page_seconds,
+    # what was shown
+    cc_policy1_issue, cc_policy2_issue, cc_policy1_domain, cc_policy2_domain,
+    cc_c1_policy1_position, cc_c2_policy1_position, cc_c1_policy2_position, cc_c2_policy2_position,
+    cc_c1_party_text, cc_c2_party_text,
+    cc_c1_policy1_text, cc_c2_policy1_text, cc_c1_policy2_text, cc_c2_policy2_text,
+    cc_c1_climate_text, cc_c2_climate_text, cc_c1_valence_text, cc_c2_valence_text,
+    # treatment
+    cc_cplus, cc_climate_item, cc_vminus, cc_valence_item, cc_climate_domain, cc_valence_domain,
+    # respondent's evaluations matched to the candidates
+    cc_c1_policy1_rating, cc_c2_policy1_rating, cc_c1_policy2_rating, cc_c2_policy2_rating,
+    cc_c1_policy1_rank, cc_c2_policy1_rank, cc_c1_policy2_rank, cc_c2_policy2_rank,
+    cc_c1_policy1_ideal, cc_c2_policy1_ideal, cc_c1_policy2_ideal, cc_c2_policy2_ideal,
+    cc_c1_party_rating, cc_c2_party_rating, cc_c1_party_rank, cc_c2_party_rank,
+    cc_c1_party_ideal, cc_c2_party_ideal, cc_c1_party_future, cc_c2_party_future,
+    # differences
+    cc_policy1_rating, cc_policy2_rating, cc_policy1_rank, cc_policy2_rank,
+    cc_policy1_ideal, cc_policy2_ideal, cc_policy1_rating_issue_norm, cc_policy2_rating_issue_norm,
+    cc_party_rating, cc_party_rank, cc_party_ideal, cc_party_future,
+    # shape of the respondent's preferences on the issue of the slot
+    cc_c1_policy1_spatial, cc_c2_policy1_spatial, cc_c1_policy2_spatial, cc_c2_policy2_spatial,
+    cc_c1_policy1_shape, cc_c2_policy1_shape, cc_c1_policy2_shape, cc_c2_policy2_shape,
+    # sample and weights
+    eligible_quality8, design_weight_pooled_valence, design_weight_pooled_order_valence,
+    pair_weight_pooled_valence, w_combined_pooled_valence_quality8
+  )
+
+# task rows with the respondent variables attached
+merged <- choices %>%
+  left_join(respondents %>% select(-person_id, -wave, -cohort, -country, -eligible_quality8),
+            by = "respondent_id")
+```
+
+# 10. Save
+
+```{r save}
+# Save in R binary format (preserves data types)
+saveRDS(respondents, file = file.path(gc_final_dir, "respondents.rds"))
+saveRDS(choices, file = file.path(gc_final_dir, "choices.rds"))
+saveRDS(merged, file = file.path(gc_final_dir, "merged.rds"))
+
+# Save in CSV format (for inspection and interoperability)
+write.csv(respondents, file = file.path(gc_final_dir, "respondents.csv"), row.names = FALSE, na = "")
+write.csv(choices, file = file.path(gc_final_dir, "choices.csv"), row.names = FALSE, na = "")
+write.csv(merged, file = file.path(gc_final_dir, "merged.csv"), row.names = FALSE, na = "")
+
+cat("Final datasets saved:\n")
+cat("  - respondents:", nrow(respondents), "rows,", ncol(respondents), "variables\n")
+cat("  - choices:", nrow(choices), "rows,", ncol(choices), "variables\n")
+cat("  - merged:", nrow(merged), "rows,", ncol(merged), "variables\n")
+cat("  - Unique persons:", n_distinct(respondents$person_id), "\n")
+```

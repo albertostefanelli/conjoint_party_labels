@@ -1,0 +1,21 @@
+# macOS
+.DS_Store
+
+# R
+.Rhistory
+.RData
+.Rproj.user/
+
+# Raw wave 2 export (567 MB, over GitHub's 100 MB limit). Needed by
+# script/data_preparation/0{1,2}_*.Rmd; kept locally, not in git for now.
+data/green_costs/wave2/intermediate/int_4/combined_long_full - 20261020 v4.sav
+
+# CSV copies written by 01_respondents.Rmd (the .rds files are kept;
+# merged.csv and choices.csv exceed GitHub's 100 MB file limit)
+data/green_costs/final/*.csv
+
+# Quarto render artifacts
+/.quarto/
+*_files/
+*.tex
+*.log

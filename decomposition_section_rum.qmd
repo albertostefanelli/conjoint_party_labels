@@ -1,0 +1,248 @@
+---
+title: "The Party in the Voter's Head: Inference, Compensation, and Dominance in Conjoint Experiments"
+lang: en
+format:
+  pdf:
+    documentclass: article
+    pdf-engine: pdflatex
+    latex-tinytex: false
+    papersize: letter
+    fontsize: 11pt
+    geometry: [top=0.75in, bottom=0.80in, left=0.88in, right=0.88in]
+    # headings written with ## are the sections of the paper
+    shift-heading-level-by: -1
+    number-sections: false
+---
+
+## The Omission Effect and Its Three Parts
+
+Consider a voter who chooses between two candidates, each described by a set of policy positions and by a valence characteristic. Following Stokes (1963, 373), we define valence as a characteristic of a candidate that all voters value in the same direction, as opposed to a policy position, on which voters differ. Denote by $\tau$ the effect of an attribute on her choice, that is, the change in the probability that a candidate is chosen that is due to that attribute. We define the omission effect as the difference between the effect of the attribute in contests without party labels and its effect in same-party contests:
+
+$$\Omega = \tau(\text{no party labels}) - \tau(\text{same party}). \tag{1}$$
+
+Same-party contests serve as the comparison because only a shared party is certain not to separate the two candidates. The omission effect is thus a measure of what the absence of a party label does to the effect of every other attribute, as in elections in which voters do not know the parties of the candidates.[^1]
+
+[^1]: This is the difference that Acharya, Blackwell, and Sen (2018, equation 6) call the eliminated effect. We name it after what the design does, which is to omit the label, because once reweighting is allowed for, this difference is no longer an effect of the imagined party alone.
+
+The omission effect has three parts. First, the attribute itself may serve as a clue about the party, so that without labels it counts both for itself and for the party that it suggests. We refer to this part as the "indirect effect." Second, the parties that the voter imagines from the other attributes may put one candidate ahead, so that an additional attribute decides fewer choices. We refer to this part as the "reference interaction." Third, a label on the screen may take a share of the voter's attention, so that every other attribute weighs less. We refer to this part as "reweighting."
+
+$$\Omega = \text{indirect effect} + \text{reference interaction} + \text{reweighting}. \tag{2}$$
+
+The first two parts of (2) correspond to the decomposition of Acharya, Blackwell, and Sen (2018, equation 8), who show that the difference in (1) is the sum of the indirect effect and a reference interaction (see also VanderWeele (2014) and Aklin and co-authors (2026, appendix B.3)). Yet Acharya, Blackwell, and Sen (2018, 367) conclude that separating the two is "impossible" under the assumptions of their design, and VanderWeele (2014, 752) notes that such components "cannot be empirically separated without using stronger assumptions." This is because the decomposition depends on the party that each voter imagines, which is not observed. Aklin and co-authors solve this issue by adding an experiment in which respondents report the party that they guess, but they do not estimate the reference interaction on its own.
+
+To fully decompose the omission effect, we employ a model of how the voter arrives at her choice. In this model, each part of (2) arises at a distinct place, and each part rests on assumptions that can be stated separately. We further divide the reference interaction into two parts, which we call "imagined compensation" and "imagined dominance." @fig-omission summarizes the resulting decomposition.
+
+![The parts of the omission effect. The indirect effect and the reference interaction are due to the party that the voter imagines, whereas reweighting is due to the label that is shown. The reference interaction divides into imagined compensation and imagined dominance.](output/figures/omission_effect_theory_paper.png){#fig-omission width="80%"}
+
+## The Voter's Choice
+
+Consider a contest between candidate 1 and candidate 2. Denote by $x$ the policy difference between the two candidates---how much higher the voter rates the positions of candidate 1 than the positions of candidate 2---and by $v$ the valence difference, that is, how much higher candidate 1 stands on valence than candidate 2. Denote by $g$ the party difference---how much closer to her views she considers the party of candidate 1 than the party of candidate 2. We assume that the difference between the utility that she derives from candidate 1 and the utility that she derives from candidate 2 is
+
+$$U = \beta_{\text{policy}}\,x + \beta_{\text{valence}}\,v + \beta_{\text{party}}\,g + \varepsilon, \tag{3}$$
+
+and that she chooses candidate 1 when $U$ is positive. Each $\beta$ is a weight: it states how much one unit of the corresponding difference adds to the appeal of candidate 1 relative to the appeal of candidate 2. The term $\varepsilon$ is noise. Equation (3) entails two common assumptions of random utility models, i.e., the three differences add up (Groseclose 2001, 864), with weights that are common to all voters (Assumption 1), and the noise is unrelated to the three differences, as likely to favor one candidate as the other, and more likely to be small than large (Assumption 2).
+
+Under these two assumptions, the probability that she chooses candidate 1 is
+
+$$\Pr(\text{candidate 1}) = F\big(\beta_{\text{policy}}\,x + \beta_{\text{valence}}\,v + \beta_{\text{party}}\,g\big), \tag{4}$$
+
+where $F$ is the distribution function of the noise, an S-shaped curve.
+
+The omission effect is a difference in choices, whereas its parts are different reasons for which a choice may change. We therefore need an expression that connects the two. Because valence decides a choice only when the voter is otherwise close to indifferent, its effect depends on two quantities. The first one is her overall proximity advantage $s = \beta_{\text{policy}}\,x + \beta_{\text{party}}\,g$, which includes both policy and the party. The second is the weight $b$ of valence. Each part of the omission effect for valence changes one or both of these quantities. The effect of valence is
+
+$$\tau_{\text{valence}}(s, b) = \tfrac{1}{2}\big[F(s + b) - F(s - b)\big], \tag{5}$$
+
+which is what a candidate loses, on average, due to negative valence against an opponent without it. The effect of valence is increasing in the weight $b$ and decreasing in the size of the proximity advantage, $|s|$.
+
+In a same-party contest, $g = 0$, whereas in a contest without labels, $g$ is the party difference that the voter imagines from the positions $p = (p_1, p_2)$ of the two candidates,
+
+$$g(p) = \sum_{k} \big[\pi_k(p_1) - \pi_k(p_2)\big]\,c_k, \tag{6}$$
+
+where $\pi_k(p_j)$ is the probability with which she takes a candidate with the positions $p_j$ for a member of party $k$, and $c_k$ is how close she considers party $k$ to her views. All weights in the next two sections are those of contests without labels.
+
+## The Indirect Effect
+
+Without labels, the positions of a candidate count twice, as they count for themselves and as a clue about the party. Consider a contest without labels in which the two candidates take the positions $p$, and let candidate 1 be the candidate whose positions the voter rates higher, so that $x(p) > 0$. Had the two candidates taken identical positions, she would choose either with a probability of one-half. The effect of policy in this contest is thus $F(\beta_{\text{policy}}\,x(p) + \beta_{\text{party}}\,g(p)) - \tfrac{1}{2}$, and the indirect effect is the part of it that is due to the imagined party difference alone:
+
+$$\text{indirect effect} = F\big(\beta_{\text{policy}}\,x(p) + \beta_{\text{party}}\,g(p)\big) - F\big(\beta_{\text{policy}}\,x(p)\big). \tag{7}$$
+
+In other words, the indirect effect is the change in the probability that she chooses the candidate whose positions she prefers that occurs because those positions also suggest a party. This change is positive when the party that she imagines for that candidate is closer to her views than the party that she imagines for the opponent, and it is negative when that party is farther from her views. As a result, the indirect effect may be close to zero on average even if every voter imagines a party, as long as voters differ in the parties that they consider close to their views.
+
+Two assumptions are specific to the indirect effect. The first is that the voter imagines the parties from the positions alone, so that a change in valence leaves the imagined party difference as it is (Assumption 3). This assumption is likely to hold when an attribute, like a valence disadvantage, is not associated with any particular party. The second assumption concerns measurement, since the imagined party difference is not observed. Aklin and co-authors (2026) observe the party that respondents imagine in a separate experiment, in which a second group of respondents reports a "best guess" of the party of a candidate. This solution has two limitations that bear directly on the indirect effect. First, a respondent provides a guess whether or not she thinks of a party while choosing. If some respondents do not form a guess while choosing and just base their choice on the other attributes, the indirect effect is overstated, because it credits the party with choices in which the party played no part. Second, because one group guesses and another chooses, the two can be joined only under principal ignorability---the assumption that, among respondents with the same characteristics, how a respondent guesses the party is unrelated to how she would choose.
+
+In our design, by contrast, there is no such experiment, and the model takes its place. We measure $g(p)$ with the imagined party gap, a measure that we describe in a separate section below, and we assume that the imagined party gap measures the imagined party difference up to a factor and an error that favors neither candidate (Assumption 4). Because we never ask for a guess and measure the imagined party for the same voters whose choices we observe, our approach avoids both limitations, at the price of this assumption.
+
+## The Reference Interaction
+
+The reference interaction arises because the parties that the voter imagines from the positions may change how many choices another attribute decides, and we examine it for valence. Crucially, by Assumption 3, valence plays no part in what she imagines, and so, with respect to valence, the imagined party difference $g(p)$ is a fixed characteristic of the contest, determined by positions that are randomized independently of valence and by her placement of the parties, which is measured prior to the experiment. In turn, we may compare the effect of valence across contests that differ in the imagined party difference without the ignorability assumptions that a mediator affected by the treatment requires.
+
+Denote by $s_0 = \beta_{\text{policy}}\,x$ and $s_g = \beta_{\text{policy}}\,x + \beta_{\text{party}}\,g$ the voter's proximity advantage when she imagines no party difference and when she imagines the party difference $g$, respectively, and by $b_0 = \beta_{\text{valence}}(0)$ and $b_g = \beta_{\text{valence}}(|g|)$ the corresponding weights of valence. The reference interaction is
+
+$$\text{reference interaction} = \tau_{\text{valence}}(s_g, b_g) - \tau_{\text{valence}}(s_0, b_0), \tag{8}$$
+
+the difference between the effect of valence at the party difference that she imagines and its effect if she imagined none. It is the part of the effect of valence that is "due to interaction alone" (364), and it is zero in any contest in which she imagines no party difference, because she is then already at the reference value. Both terms in (8) refer to contests without labels, so that no label is shown in either.
+
+Acharya, Blackwell, and Sen observe that the reference interaction vanishes if the effect of the attribute does not vary with the party, and they consider such "no interaction" assumptions to be "highly unrealistic in most settings" (367). The model clarifies why such assumptions are unlikely to hold, since equation (8) may differ from zero for two reasons, only one of which involves a change in how the voter weighs valence:
+
+$$\text{reference interaction} = \underbrace{\tau_{\text{valence}}(s_g, b_0) - \tau_{\text{valence}}(s_0, b_0)}_{\text{imagined compensation}} + \underbrace{\tau_{\text{valence}}(s_g, b_g) - \tau_{\text{valence}}(s_g, b_0)}_{\text{imagined dominance}}. \tag{9}$$
+
+Imagined compensation is the change in the effect of valence that occurs when the imagined party moves the voter's proximity advantage from $s_0$ to $s_g$ while the weight of valence stays at $b_0$. Intuitively, the imagined party puts one candidate ahead, and negative valence then tips fewer choices even if it takes the same amount off the appeal of a candidate. By the property of (5), imagined compensation is negative whenever $|s_g| > |s_0|$. This case is the typical one, because a voter who rates the positions of a candidate higher also tends to consider the party that these positions suggest closer to her views. When the imagined party instead favors the candidate whose positions she rates lower, the contest becomes closer and imagined compensation is positive. Put differently, the reference interaction differs from zero even if the voter attaches the same weight to valence whatever the parties that she imagines. A "no interaction" assumption may thus hold for her utility and fail for her choices.
+
+Imagined dominance is the further change in the effect of valence that occurs when its weight falls from $b_0$ to $b_g$. Once the voter takes the two candidates for members of different parties and considers one of these parties closer to her views than the other, she may decide on the party and pay less attention to valence, and the more so the greater this difference.
+
+Two assumptions are specific to imagined dominance. The first is that the weight of valence depends on the imagined party difference only via its size, $|g|$, and that any decline in this weight as $|g|$ grows is due to the imagined party rather than to the positions as such (Assumption 5).[^2] This assumption reflects the reasoning that a voter who has decided on the party stops paying attention to the valence of both candidates. In other words, which candidate the imagined party favors determines whom she chooses, but not how much valence counts; that depends only on the size of the difference.
+
+[^2]: The latter half of the assumption can be examined in same-party contests, in which there is no party to imagine and the weight of valence should therefore not decline with the party difference that the same positions would have suggested.
+
+The second assumption is that the noise is the same at every imagined party difference (Assumption 6). The imagined party gap measures the imagined party difference with error. The part of the imagined party that the imagined party gap misses enters the noise, and it may do so to a greater extent where the voter imagines the parties to be far apart. Because weights are measured relative to the noise, the weight of valence will then appear to decline even if she cares about valence as much as before. As a result, if Assumption 6 fails, the decline that we measure is the most that imagined dominance can be, and imagined compensation in (9) is the least that it can be.
+
+## Reweighting
+
+Reweighting is the part of the omission effect that is due to the label on the screen rather than to the party that the voter imagines. A label that is the same for both candidates gives her no reason to choose one of them over the other. It may nonetheless lower the weight of every other attribute, as the party is one more piece of information on the screen and may lead the voter to choose with less care. In the model, reweighting corresponds to weights that differ between contests without labels and same-party contests. For valence,
+
+$$\begin{aligned}\text{reweighting} ={}& \tau_{\text{valence}}\big(\beta_{\text{policy}}(\text{no labels})\,x,\ \beta_{\text{valence}}(\text{no labels})\big) \\ &- \tau_{\text{valence}}\big(\beta_{\text{policy}}(\text{same party})\,x,\ \beta_{\text{valence}}(\text{same party})\big),\end{aligned} \tag{10}$$
+
+where $\beta_{\text{valence}}(\text{no labels})$ is the weight of valence when the voter imagines no party difference, $b_0$. The party difference is zero in both terms---in the first because she imagines none, and in the second because the label shows none---and the two terms thus differ only in the weights. Reweighting of valence depends on the weight of policy as well: a greater weight of policy without labels leaves fewer contests even and, in turn, fewer choices for valence to tip.
+
+Previous literature simply set reweighting to zero by design by assuming that a voter who imagines the two candidates to be of the same party and a voter who is shown that they are of the same party make the same choice (Acharya, Blackwell, and Sen 2018, Assumption 1; Aklin and co-authors 2026, Assumption A2). Yet this assumption is likely to fail. Aklin and co-authors consider it the "major threat" that showing the party "changes how respondents view" the other attributes (2026, 15; see also Acharya, Blackwell, and Sen 2018, 362), and their own test finds "clear cases where differences exist" (34). Kirkland and Coppock (2018, 571) indeed find support for "the notion that \[party labels\] can crowd out other kinds of candidate information," and Fu and Li (2026, 16) show that, across 67 candidate-choice experiments, the effect of a candidate's gender declines with the number of attributes that are shown. We therefore do not impose this assumption, and what these designs treat as a violation of an identifying assumption enters our decomposition as a quantity of interest. Reweighting itself requires only Assumptions 1 and 2, whereas locating its first term among the contests with the smallest imagined party gap also rests on Assumptions 4 and 5.
+
+Reweighting may take two forms. Denote by $s = \beta_{\text{policy}}(\text{same party})\,x$ and $b = \beta_{\text{valence}}(\text{same party})$ the proximity advantage and the weight of valence in a same-party contest, and by $\lambda = \beta_{\text{policy}}(\text{no labels}) / \beta_{\text{policy}}(\text{same party})$ the proportion by which the weight of policy changes when the label is omitted. Then
+
+$$\text{reweighting} = \underbrace{\tau_{\text{valence}}(\lambda s, \lambda b) - \tau_{\text{valence}}(s, b)}_{\text{general reweighting}} + \underbrace{\tau_{\text{valence}}(\lambda s, b_0) - \tau_{\text{valence}}(\lambda s, \lambda b)}_{\text{relative reweighting}}. \tag{11}$$
+
+General reweighting is the change in the effect of valence that would occur if every weight changed in the same proportion as the weight of policy. Relative reweighting is the remainder and differs from zero only if valence gains or loses weight relative to policy, that is, only if the ratio $\beta_{\text{policy}} / \beta_{\text{valence}}$ differs between contests without labels and same-party contests. These two forms have a counterpart in the model of Fu and Li (2026), in which the weights of the attributes that a respondent considers sum to one. An additional attribute lowers every other weight in the same proportion as long as "the relative importance of attributes is preserved" (13–14), which is general reweighting, and it results in relative reweighting otherwise. Relative reweighting requires no assumption about the noise because a ratio of two weights cancels it. General reweighting, by contrast, cannot be distinguished in binary choices from a change in the noise.
+
+Jointly, equations (7)–(11) account for the omission effect of each attribute. For valence, there is no indirect effect, because valence is no clue about the party (Assumption 3). For policy, the reference interaction is zero, because the comparison in (7) is with identical positions, at which she imagines no party difference. Each part is expressed in the units of the omission effect—percentage points of choice—and the parts need not have the same sign: reweighting may raise the effect of valence when the label is omitted, whereas imagined compensation typically lowers it. An omission effect that is close to zero is thus consistent with parts that are large and that offset one another. Hence we report each part in percentage points rather than as a share of the omission effect; as VanderWeele (2014, 751) notes, such shares make sense "only if all the components are in the same direction."
+
+## Measuring the Imagined Party Difference
+
+The imagined party difference in (6) is not observed, and every part of the omission effect other than reweighting depends on how we measure it. The imagined party gap combines two survey items that respondents answer prior to the experiment. The first item asks respondents to "state how strongly you would support or oppose" each of the policy positions that may later appear in a contest, on a scale from 0 to 10. The second item asks them to rate each party "on a scale between 0 and 10 where 0 corresponds to very far from my views and 10 corresponds to very close to my views." We construct the imagined party gap in three steps. First, for each position and each party, we compute the correlation between support for the position and the closeness of the party among respondents of the same country who took part in an earlier wave of the survey but are not among the voters whose choices we analyze; this correlation takes the place of the guess $\pi_k(p_j)$ in (6).[^3] Second, we sum these correlations over the two positions of each candidate and take the difference between the two candidates, which yields, for each party, how much more the positions of candidate 1 point to that party than the positions of candidate 2. Third, we multiply this difference by the closeness that the voter herself assigns to the party, measured from her mean over all parties, and we sum over the parties; this closeness takes the place of $c_k$. The resulting measure is divided by its standard deviation across contests.
+
+[^3]: Two parties, the Scottish National Party and Plaid Cymru, were rated by too few of these respondents (34 and 30, respectively). For these two parties, we compute the correlation among the other voters whose choices we analyze.
+
+Five properties of the imagined party gap recommend it as a measure of the imagined party difference.
+
+-   First, both items used to construct the imagined party gap ask the voter about her views, so that the measure is a difference in ideological proximity. In turn, the weight of the gap relative to the weight of policy, a central quantity in our decomposition, has a direct and meaningful interpretation. It states how much the agreement that the voter expects via the party counts relative to her agreement with the positions that she sees.
+-   Second, the guess is obtained from the association among a separate group of respondents, and it does not depend on the answers of the voter herself or of any other voter whose choices we analyze. The measure is thus a better representation of the correspondence between positions and parties.
+-   Third, since we need no separate experiment in which respondents report their "best guess" of the party, it does not draw the attention of respondents to the party in a contest in which no label is shown.
+-   Fourth, with more than two parties, a pair of positions may point to several parties to different degrees, and the imagined party gap accommodates this by summing over all parties rather than assigning each candidate to a single one. This is particularly important for multiparty systems, in which party competition is sometimes organized in ideological blocs.
+-   Lastly, the imagined party gap is defined for every contest, including those in which the labels are shown, because it depends only on the positions of the candidates and on answers that are given prior to the experiment. Crucially, this property provides the benchmark on which our measurement of the imagined party rests: in a same-party contest there is no party to imagine, and whatever the imagined party gap accounts for in such a contest cannot be due to an imagined party.
+
+The imagined party gap also has three limitations, which we address in our decomposition.
+
+-   The first limitation is that the imagined party gap does not measure the imagined party alone. Because it is built from how close the voter places the parties to her own views, it also reflects views on policy that her ratings of the positions miss, and it may thus account for her choice even when she imagines no party. We address this limitation by counting as the weight of the imagined party only the amount by which the imagined party gap counts for more, relative to policy, in contests without labels than in same-party contests.
+-   The second limitation is that the guess is that of the electorate rather than of the voter. A voter who is unfamiliar with the parties may imagine no party where the imagined party gap suggests one. Error of this kind biases the weight of the imagined party gap toward zero, so that the indirect effect and imagined compensation are, if anything, understated.
+-   The third limitation is that both items are answered on the same scale, so that a respondent who employs the ends of that scale will have both a large policy difference and a large imagined party gap. We address this limitation by allowing the effect of valence to vary with how far apart the voter rates the positions of the two candidates. We also examine alternative constructions of the imagined party gap in the appendix.
+
+## Modeling
+
+The omission effect in (1) is a difference in means and requires no model, whereas each of its parts is a difference between two probabilities that the model in (4) implies. We estimate the weights with a logit model of the choice, separately for contests without labels and for same-party contests, and we allow the weight of valence in contests without labels to vary with the size of the imagined party gap. Each part is then the average, over contests, of the corresponding difference in (7)–(11), evaluated at the estimated weights. Standard errors are obtained by the delta method and are clustered by respondent. Table 1 summarizes the parts, the assumptions on which each rests, and the work on which each builds.
+
+## Hypotheses and Tests
+
+Each part of the omission effect implies a hypothesis about the weights in (3), and we test each hypothesis with the logit model of the previous section. We state no hypothesis about the omission effect itself: because its parts need not have the same sign, an omission effect that is close to zero is consistent with every hypothesis below. Nor do we state a hypothesis about general reweighting, because a proportional change in all weights and a change in the noise result in the same logit coefficients (Allison 1999). Denote by $\beta_{\text{policy}}$, $\beta_{\text{valence}}$, and $\beta_{\text{gap}}$ the logit coefficients of the policy difference, the valence difference, and the imagined party gap, with the kind of contest in parentheses.
+
+A logit coefficient is a weight that is measured relative to the noise, and the noise may differ between contests without labels and same-party contests. To solve this issue, we employ the ratio of two coefficients from the same kind of contest, which cancels the noise (Train 2009, 41).
+
+We refer to the quarter of contests with the smallest imagined party gap as contests with a low imagined party gap and to the quarter with the largest as contests with a large imagined party gap---"low gap" and "large gap" in the tests below; contests in which the two candidates take identical positions belong to neither, because their imagined party gap is zero by construction.
+
+**Hypothesis 1 (indirect effect).** *In contests without labels, the positions of a candidate count both for themselves and as a clue about the party.*
+
+If the voter imagines the party from the positions, the imagined party gap will account for her choice beyond what her ratings of the positions account for, and it will do so to a greater extent without labels than in same-party contests, in which there is no party to imagine. Hypothesis 1 requires a single test:
+
+$$\frac{\beta_{\text{gap}}(\text{no labels})}{\beta_{\text{policy}}(\text{no labels})} > \frac{\beta_{\text{gap}}(\text{same party})}{\beta_{\text{policy}}(\text{same party})}. \tag{T1}$$
+
+The same-party ratio is taken as a benchmark because the imagined party gap may influence the voter's choice in same-party contests as well, in which there is no party to imagine. This is because the gap is built from how close she considers each party to her views, which should depend on her views on every issue on which the party takes a position. By contrast, the policy ratings that we employ cover only the two issues that a contest shows. The positions of a candidate on these two issues also suggest where that candidate stands on other issues. The voter may thus prefer a candidate for these expected positions in same-party contests. The amount by which the first ratio exceeds the second is the weight of the imagined party relative to the weight of policy, which identifies the indirect effect: how much more, or less, often the voter chooses a candidate for the party that these positions lead her to imagine.
+
+One robustness test examines Assumption 4, according to which our measure, the imagined party gap, does not depend on how the voter sorts the parties or on how she employs the rating scales. In the first case, a voter may sort the parties into those that are close to her views and those that are not, and ask only to which of the two groups a candidate appears to belong. In the second case, a respondent who employs the ends of the rating scales will have a larger imagined party gap than one who holds the same views but employs the middle. We address both possibilities by employing only the direction of the imagined party gap, and we test whether her ratings of the positions count for more when the position that she rates higher suggests parties that she considers close to her views ("clue for") than when it suggests parties that she considers far from her views ("clue against"). If she indeed reads the positions as a clue, this difference will be greater without labels than in same-party contests, in which there is no party to imagine:
+
+$$\frac{\beta_{\text{policy}}(\text{no labels, clue for})}{\beta_{\text{policy}}(\text{no labels, clue against})} > \frac{\beta_{\text{policy}}(\text{same party, clue for})}{\beta_{\text{policy}}(\text{same party, clue against})}. \tag{R1.1}$$
+
+If (T1) and (R1.1) agree, the evidence for Hypothesis 1 does not depend on how the imagined party gap is scaled.
+
+**Hypothesis 2 (imagined compensation).** *In contests without labels, the imagined party puts one candidate ahead, and valence thus decides fewer choices even if its weight is unchanged.*
+
+Imagined compensation is not a coefficient of the logit model. It arises because some choices are easier to change than others. That is, valence tips fewer choices in a contest in which one of the candidates already starts ahead on policy and on the imagined party. By (5), the effect of valence is thus decreasing in the size of the proximity advantage while the weight of valence stays the same. Hypothesis 2 therefore requires three tests, one for each step of this reasoning.
+
+The first test is that the imagined party enters the proximity advantage of the voter, and it is identical to (T1). The second test is that the imagined party does so whatever the valence of the two candidates, so that one candidate is ahead before valence is considered:
+
+$$\frac{\beta_{\text{gap}}(\text{no labels},\ v = 0)}{\beta_{\text{policy}}(\text{no labels},\ v = 0)} = \frac{\beta_{\text{gap}}(\text{no labels},\ v \neq 0)}{\beta_{\text{policy}}(\text{no labels},\ v \neq 0)}, \tag{T2.2}$$
+
+where $v = 0$ refers to contests in which neither candidate has negative valence and $v \neq 0$ to contests in which one candidate has it. The third test is that the weight of valence does not vary with the size of the proximity advantage. We sort contests without labels into five groups by the size of the proximity advantage that the model predicts from the policy difference and the imagined party gap, from the most even to the most one-sided, and we test that
+
+$$\beta_{\text{valence}}(\text{no labels, most even}) = \cdots = \beta_{\text{valence}}(\text{no labels, most one-sided}). \tag{T2.3}$$
+
+When the three tests hold, imagined compensation is the first term of (9) evaluated at the estimated weights. We expect its average over contests to be negative, since the imagined party typically favors the candidate whose positions she rates higher.
+
+One robustness test examines Assumption 3, according to which valence is no clue about the party. If negative valence instead suggested a party of the left or of the right, a voter who considers the parties of that side closer to her views would punish it less without labels, and a part of what we attribute to the reference interaction would be an indirect effect of valence. Denote by "lean" how much closer to her views the voter considers the parties of the right than the parties of the left. The weight of valence should then vary with her lean no more without labels than in same-party contests:
+
+$$\frac{\beta_{\text{valence} \times \text{lean}}(\text{no labels})}{\beta_{\text{valence}}(\text{no labels})} = \frac{\beta_{\text{valence} \times \text{lean}}(\text{same party})}{\beta_{\text{valence}}(\text{same party})}. \tag{R2}$$
+
+We conduct this test separately for each valence characteristic, since a record of crime or of unemployment may suggest a party even if a record of corruption does not.
+
+**Hypothesis 3 (imagined dominance).** *In contests without labels, the weight of valence declines with the size of the imagined party difference.*
+
+Hypothesis 3 requires a single test, which compares the weight of valence between contests with a large and with a low imagined party gap:
+
+$$\beta_{\text{valence}}(\text{no labels, large gap}) < \beta_{\text{valence}}(\text{no labels, low gap}). \tag{T3}$$
+
+Imagined compensation cannot account for such a decline, because it leaves the weight of valence unchanged. Unlike the tests above, (T3) compares single coefficients rather than ratios: the weight of policy cannot serve as the denominator here, since policy may itself count for more where the imagined party gap is large, due to the indirect effect. As a result, (T3) depends on Assumption 6, which has no test of its own because it concerns the part of the imagined party that the imagined party gap misses. The direction of the bias is nonetheless known: as we discussed above, a decline in (T3) is the most that imagined dominance can be, whereas the absence of a decline is evidence against Hypothesis 3 whether or not Assumption 6 holds.
+
+Three robustness tests examine Assumption 5. The second half of this assumption states that a decline is due to the imagined party rather than to the positions as such, and it fails if the weight of valence declines with the imagined party gap in same-party contests as well, in which there is no party to imagine:
+
+$$\beta_{\text{valence}}(\text{same party, large gap}) = \beta_{\text{valence}}(\text{same party, low gap}). \tag{R3.1}$$
+
+For the same reason, we repeat (T3) while allowing the weight of valence to vary with how far apart she rates the positions of the two candidates, since a respondent who employs the ends of the scale will have both a large policy difference and a large imagined party gap. The first half of Assumption 5 states that the weight of valence depends only on the size of the imagined party difference. It fails if the voter excuses the negative valence of the candidate whose imagined party is closer to her views but not that of the opponent---a mechanism that differs from imagined dominance, in which she stops paying attention to the valence of both candidates. Hence we test that, among contests with a large imagined party gap, the weight of valence is the same when the imagined party gap favors the candidate with negative valence and when it favors the opponent:
+
+$$\begin{aligned}&\beta_{\text{valence}}(\text{no labels, large gap for the candidate}) \\ &\qquad = \beta_{\text{valence}}(\text{no labels, large gap for the opponent}).\end{aligned} \tag{R3.2}$$
+
+**Hypothesis 4 (relative reweighting).** *The omission of the label changes the weight of valence relative to the weight of policy.*
+
+Hypothesis 4 requires a single test:
+
+$$\frac{\beta_{\text{policy}}(\text{no labels, low gap})}{\beta_{\text{valence}}(\text{no labels, low gap})} \neq \frac{\beta_{\text{policy}}(\text{same party, low gap})}{\beta_{\text{valence}}(\text{same party, low gap})}. \tag{T4}$$
+
+The first ratio is taken among contests with a low imagined party gap because reweighting is defined in (10) at the weight that valence has when the voter imagines no party difference, so that imagined dominance is not at work. The second ratio is taken among contests with a low imagined party gap for a different reason. Such contests come disproportionately from voters who place all parties at a similar distance from their views, because for such voters the imagined party gap is small whatever the positions. Because the labels are randomized, contests with a low imagined party gap contain the same mix of voters with and without labels, and (T4) thus compares different kinds of contests rather than different voters. The weight of policy in both ratios is that of the positions themselves, since the model includes the imagined party gap and thus counts the clue separately. The test is two-sided: a label may take attention away from valence more or less than from policy, and we have no expectation as to which.
+
+Two robustness tests examine possible violations of the assumptions. First, in a same-party contest there is no party to imagine, and the weights of policy and valence should therefore not vary with the imagined party gap. If so, the second ratio may be taken among all same-party contests with different positions, among which it is estimated with greater precision:
+
+$$\frac{\beta_{\text{policy}}(\text{no labels, low gap})}{\beta_{\text{valence}}(\text{no labels, low gap})} \neq \frac{\beta_{\text{policy}}(\text{same party})}{\beta_{\text{valence}}(\text{same party})}. \tag{R4.1}$$
+
+Unlike (T4), this comparison does not hold the mix of voters constant, and it is therefore valid only if voters who place all parties at a similar distance from their views weigh policy and valence as other voters do (Assumption 1). If (T4) and (R4.1) agree, the evidence for Hypothesis 4 depends neither on the small number of same-party contests with a low imagined party gap nor on the voters from whom these contests come.
+
+Second, (T4) relies on Assumptions 4 and 5 in order to locate the contests in which the voter imagines no party difference. If these assumptions fail, the appropriate comparison is among all contests with different positions:
+
+$$\frac{\beta_{\text{policy}}(\text{no labels})}{\beta_{\text{valence}}(\text{no labels})} \neq \frac{\beta_{\text{policy}}(\text{same party})}{\beta_{\text{valence}}(\text{same party})}. \tag{R4.2}$$
+
+In this comparison, the part of the indirect effect that the imagined party gap misses and imagined dominance both raise the first ratio, so that only a first ratio that is lower than the second can be attributed to relative reweighting.
+
+## References
+
+```{=latex}
+% hanging indent for the reference list
+\begingroup
+\setlength{\parskip}{0pt}\setlength{\leftskip}{1.5em}\setlength{\parindent}{-1.5em}
+\makeatletter\@afterindenttrue\makeatother
+```
+
+Acharya, Avidit, Matthew Blackwell, and Maya Sen. 2018. "Analyzing Causal Mechanisms in Survey Experiments." *Political Analysis* 26 (4): 357--78.
+
+Aklin, Michaël, Max Goplerud, Nicole E. Pashley, and Jenna Salzman. 2026. "Disentangling Causal Mechanisms in Conjoint Experiments Using Mediation." arXiv. <https://arxiv.org/abs/2607.03508>.
+
+Allison, Paul D. 1999. "Comparing Logit and Probit Coefficients Across Groups." *Sociological Methods & Research* 28 (2): 186--208.
+
+Fu, Jiawei, and Xiaojun Li. 2026. "A Formal Theory of Survey Experiment Generalizability: Attention and Salience." arXiv. <https://arxiv.org/abs/2405.06779>.
+
+Groseclose, Tim. 2001. "A Model of Candidate Location When One Candidate Has a Valence Advantage." *American Journal of Political Science* 45 (4): 862--86.
+
+Kirkland, Patricia A., and Alexander Coppock. 2018. "Candidate Choice Without Party Labels: New Insights from Conjoint Survey Experiments." *Political Behavior* 40 (3): 571--91.
+
+Stokes, Donald E. 1963. "Spatial Models of Party Competition." *American Political Science Review* 57 (2): 368--77.
+
+Train, Kenneth E. 2009. *Discrete Choice Methods with Simulation*. 2nd ed. Cambridge: Cambridge University Press.
+
+VanderWeele, Tyler J. 2014. "A Unification of Mediation and Interaction: A 4-Way Decomposition." *Epidemiology* 25 (5): 749--61.
+
+```{=latex}
+\par\endgroup
+```
